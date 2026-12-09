@@ -102,7 +102,8 @@ pub struct Config {
     /// 主题版本（2.14.0，`crate::theme`）：每几个游戏版本出一次（0 = 不出），那一类加强多少（百分比）
     pub balance_theme_every: u32,
     pub balance_theme_step: i32,
-    /// 赛季大补丁（2.16.0，`balance::season_patch`）：新赛季第一个版本调得更多、更大，按职业定赛季方向
+    /// 赛季大补丁（2.16.0，`balance::season_patch`）：新赛季第一个版本调得更多、更大，按职业定赛季方向。2.16.1 起默认关
+    /// （用户：「给我压缩包的话赛季大补丁默认关就行了」）
     pub balance_season: bool,
     /// AI 战队的风格（2.14.0，`crate::styles`）：照风格选人每一手最多让出多少胜率点（0 = 不用风格）
     pub ai_style: f32,
@@ -213,7 +214,7 @@ impl Default for Config {
             objective_max: crate::objectives::DEFAULT_TARGETS.max,
             balance_theme_every: 3,
             balance_theme_step: 8,
-            balance_season: true,
+            balance_season: false,
             ai_style: 1.0,
             tier_list: Switch::Auto,
             patches: 12.0,
@@ -901,10 +902,10 @@ balance_theme_step=8
 ; balance_season : the first game patch of a new season is a season patch, like League's preseason: twice
 ;                the champions and 1.5 times the step, and the class whose champions win most as a whole is
 ;                nerfed 10% together, the one that wins least buffed 10% (outside 49-51% only). No theme that
-;                patch. Needs balance=on.
+;                patch. Off by default. Needs balance=on.
 ; balance_season : 新赛季的第一个游戏版本出赛季大补丁（学英雄联盟季前赛）：调整的英雄翻倍、幅度上限 1.5 倍，整体胜率最高的
-;                职业一起削弱 10%、最低的一起加强 10%（在 49%–51% 以外才动），这一版不再出主题版本。要先开 balance。
-balance_season=on
+;                职业一起削弱 10%、最低的一起加强 10%（在 49%–51% 以外才动），这一版不再出主题版本。默认关，要先开 balance。
+balance_season=off
 ; ai_style : with ai_bp, every AI team keeps a style of its own from its matches (dive, poke,
 ;                late game, its favourite classes ...) and picks toward it, giving up at most this many
 ;                win-rate points a pick for it. 0 = no styles, up to 5. Its style shows on the ban/pick

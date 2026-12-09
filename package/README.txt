@@ -1,5 +1,5 @@
 ﻿======================================================================
- 电竞大脑 Patch Meta AI 2.16.0 —— BP 教练、AI 战队、梯队、版本平衡补丁（英雄 + 4+6 装备 + 塔和龙）
+ 电竞大脑 Patch Meta AI 2.16.1 —— BP 教练、AI 战队、梯队、版本平衡补丁（英雄 + 4+6 装备 + 塔和龙）
  团战经理 2 / Teamfight Manager 2（游戏 0.6 及以上，Windows）
 ======================================================================
 
@@ -13,8 +13,10 @@
 （前排/开团/保护/消耗/突进/后期/控制）、职业赛场梯队、知名的配合和克制，
 存档比赛少的时候也能给出靠谱的建议，比赛多了由你存档的数据修正。
 
+2.16.1：赛季大补丁默认关，想要的在设置里写 balance_season=on。
+
 2.16.0：适配游戏 0.8.0。
-· 赛季大补丁（balance_season，默认开）：新赛季的第一个游戏版本，调整的英雄翻倍、幅度更大，并按职业定赛季方向——
+· 赛季大补丁（balance_season，2.16.1 起默认关）：新赛季的第一个游戏版本，调整的英雄翻倍、幅度更大，并按职业定赛季方向——
   整体最强的那一类一起削弱 10%、最弱的一类一起加强 10%（都在正常范围里就不动）。公告标题是「电竞大脑赛季大补丁」。
 · 平衡补丁只调这个存档实际能选的英雄（按最近的 BP 可选名单）：开了 LoL-only 这类只留部分英雄的 Mod，
   被拿出选人池的英雄不会再被加强、削弱，也不会出现在公告里。
@@ -287,7 +289,7 @@ AI 智能BP 都按补全后的阵容禁人。diag.log 里托管每次禁人写�
   objective_max=100      累计最多加多少（百分比，0～300；最多减到 -50%）
   balance_theme_every=3  每隔几个游戏版本出一次主题版本（热修复不算；0 = 不出；见详解第七⅞条）
   balance_theme_step=8   主题版本那一类英雄加强多少（强度百分比，1～30）
-  balance_season=on      赛季大补丁（2.16.0）：新赛季第一个版本调得更多、更大，按职业定赛季方向；off = 不出
+  balance_season=off     赛季大补丁（2.16.0；2.16.1 起默认关）：新赛季第一个版本调得更多、更大，按职业定赛季方向；on = 出
 
   [model]
   lol_prior=auto     英雄联盟经验的分量：auto = 存档比赛够多后（约 150 场大会比赛）
@@ -477,7 +479,7 @@ AI 智能BP 都按补全后的阵容禁人。diag.log 里托管每次禁人写�
   objective_max=100        累计最多加多少（0～300；最多减到 -50%）
   balance_theme_every=3    每隔几个游戏版本出一次主题版本（0 = 不出；热修复不算）
   balance_theme_step=8     主题版本那一类英雄加强多少（1～30）
-  balance_season=on        赛季大补丁（新赛季第一个版本：英雄翻倍、幅度 1.5 倍、按职业定方向）
+  balance_season=off       赛季大补丁（新赛季第一个版本：英雄翻倍、幅度 1.5 倍、按职业定方向；默认关）
   填超出范围的数会按边界算（比如 balance_count=70 按 60 算）。
   2.10.0 改了默认值（balance_count 10 → 30，balance_max 10 → 20）。settings.ini 里已经写了数的
   照你写的算，升级不会改你的文件；想用新默认值就把那两行删掉或改成 30 / 20。
@@ -553,6 +555,8 @@ breakdown above the info panel. Coach delegation bans and picks exactly what the
 advises (coach=on; off by default since 2.15.3), Hell Draft AI or not; with Hell Draft AI the enemy's likely picks,
 bans and the lookahead follow how it drafts. Champions start from their stats
 (stats=auto) and win chances are calibrated on held-out matches.
+
+2.16.1: the season patch is off by default (balance_season=on to turn it on).
 
 2.16.0 for game 0.8.0: a season patch on a new season's first game patch (balance_season): more champions, bigger
 steps, and the class that wins most as a whole nerfed 10%, the one that wins least buffed 10%. Balance patches
