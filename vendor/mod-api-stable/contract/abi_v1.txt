@@ -1,4 +1,4 @@
-abi_level = 11
+abi_level = 13
 symbol tfm2_mod_required_abi_level
 symbol tfm2_mod_entry_stable
 const LOG_LEVEL_ERROR = 1
@@ -117,6 +117,7 @@ enumcode SceneKindV1.InGame = 4
 enumcode SceneKindV1.GameTest = 5
 enumcode SceneKindV1.Room = 6
 enumcode SceneKindV1.Lobby = 7
+enumcode SceneKindV1.Exhibition = 8
 enumcode UiEventKindV1.Click = 0
 enumcode UiEventKindV1.RightClick = 1
 enumcode UiEventKindV1.CheckboxSelect = 2
@@ -150,6 +151,7 @@ enumcode GameModeKindV1.DeathMatch = 2
 enumcode SettingTargetV1.GameSetting = 0
 enumcode SettingTargetV1.ItemSetting = 1
 enumcode SettingTargetV1.AutoPatch = 2
+enumcode SettingTargetV1.SoloRank = 3
 enumcode RecordKindV1.Team = 0
 enumcode RecordKindV1.Athlete = 1
 enumcode RecordKindV1.League = 2
@@ -166,6 +168,14 @@ enumcode RecordKindV1.KnowledgeBase = 12
 enumcode RecordKindV1.YearSchedule = 13
 enumcode RecordKindV1.Match = 14
 enumcode RecordKindV1.MatchReplay = 15
+enumcode ManagerChangeReasonV1.Fired = 0
+enumcode ManagerChangeReasonV1.Relegated = 1
+enumcode ManagerChangeReasonV1.PlayerArrived = 2
+enumcode ManagerChangeReasonV1.PlayerLeft = 3
+enumcode ManagerChangeReasonV1.Appointed = 4
+enumcode ManagerContractDemandV1.Standard = 0
+enumcode ManagerContractDemandV1.Raise = 1
+enumcode ManagerContractDemandV1.Budget = 2
 enumcode TextAlignXV1.Left = 0
 enumcode TextAlignXV1.Center = 1
 enumcode TextAlignXV1.Right = 2
@@ -192,6 +202,7 @@ enumcode ClientSceneKindV1.Tutorial5v5 = 11
 enumcode ClientSceneKindV1.ChampionshipCelebration = 12
 enumcode ClientSceneKindV1.AwardsCeremony = 13
 enumcode ClientSceneKindV1.SetFeedback = 14
+enumcode ClientSceneKindV1.MvpHighlight = 15
 enumcode InputEventKindV1.KeyPressed = 0
 enumcode InputEventKindV1.KeyReleased = 1
 enumcode SimOriginKindV1.Unknown = 0
@@ -413,7 +424,7 @@ fn(*conststd::ffi::c_void,*mutSimCtxV1,usize,usize)->bool>
 field ActionVtableV1.can_use_with_move_ex offset=112 type=Option<unsafeextern"C"fn(*conststd::ffi::c_void,*constEntityViewV1)->
 bool>
 layout EffectTypeVtableV1 align=8
-size EffectTypeVtableV1 = 128
+size EffectTypeVtableV1 = 144
 field EffectTypeVtableV1.size offset=0 type=usize
 field EffectTypeVtableV1.destroy offset=8 type=Option<unsafeextern"C"fn(*mutstd::ffi::c_void)>
 field EffectTypeVtableV1.apply offset=16 type=Option<unsafeextern"C"
@@ -435,6 +446,9 @@ field EffectTypeVtableV1.linear_move_speed offset=104 type=Option<unsafeextern"C
 field EffectTypeVtableV1.may_adjust_range offset=112 type=Option<unsafeextern"C"fn(*conststd::ffi::c_void)->bool>
 field EffectTypeVtableV1.range_adjust offset=120 type=Option<unsafeextern"C"
 fn(*conststd::ffi::c_void,*constEntityViewV1,*constEntityViewV1)->u64>
+field EffectTypeVtableV1.may_bonus_range offset=128 type=Option<unsafeextern"C"fn(*conststd::ffi::c_void)->bool>
+field EffectTypeVtableV1.range_bonus offset=136 type=Option<unsafeextern"C"fn(*conststd::ffi::c_void,*constEntityViewV1)->
+u64>
 layout PassiveVtableV1 align=8
 size PassiveVtableV1 = 112
 field PassiveVtableV1.size offset=0 type=usize
@@ -773,7 +787,7 @@ size ServerExtRegV1 = 16
 field ServerExtRegV1.userdata offset=0 type=*mutstd::ffi::c_void
 field ServerExtRegV1.vtable offset=8 type=*constServerExtVtableV1
 layout SaveVtableV1 align=8
-size SaveVtableV1 = 80
+size SaveVtableV1 = 88
 field SaveVtableV1.size offset=0 type=usize
 field SaveVtableV1.can_write offset=8 type=Option<unsafeextern"C"fn(*conststd::ffi::c_void)->bool>
 field SaveVtableV1.version offset=16 type=Option<unsafeextern"C"fn(*conststd::ffi::c_void)->usize>
@@ -789,8 +803,9 @@ field SaveVtableV1.remove offset=56 type=Option<unsafeextern"C"fn(*mutstd::ffi::
 field SaveVtableV1.key_count offset=64 type=Option<unsafeextern"C"fn(*conststd::ffi::c_void)->usize>
 field SaveVtableV1.key_at offset=72 type=Option<unsafeextern"C"
 fn(*conststd::ffi::c_void,usize,*mutu8,usize,*mutusize)->bool>
+field SaveVtableV1.save_namespace_ready offset=80 type=Option<unsafeextern"C"fn(*conststd::ffi::c_void,*mutu64)->u32>
 layout NetVtableV1 align=8
-size NetVtableV1 = 32
+size NetVtableV1 = 40
 field NetVtableV1.size offset=0 type=usize
 field NetVtableV1.send_command offset=8 type=Option<unsafeextern"C"
 fn(*mutstd::ffi::c_void,*constu8,usize,*constu8,usize)->bool>
@@ -798,8 +813,10 @@ field NetVtableV1.take_events offset=16 type=Option<unsafeextern"C"fn(*mutstd::f
 field NetVtableV1.taken_event_at offset=24 type=Option<unsafeextern"C"
 fn(*conststd::ffi::c_void,usize,*mutu8,usize,*mutusize,*mutu8,usize,
 *mutusize)->bool>
+field NetVtableV1.answer_manager_offer offset=32 type=Option<unsafeextern"C"fn(*mutstd::ffi::c_void,usize,usize,i32,bool)->
+bool>
 layout DataVtableV1 align=8
-size DataVtableV1 = 160
+size DataVtableV1 = 208
 field DataVtableV1.size offset=0 type=usize
 field DataVtableV1.player_team_id offset=8 type=Option<unsafeextern"C"fn(*conststd::ffi::c_void,*mutusize)->bool>
 field DataVtableV1.team_ids offset=16 type=Option<unsafeextern"C"fn(*conststd::ffi::c_void,*mutusize,usize)->
@@ -839,6 +856,17 @@ fn(*conststd::ffi::c_void,*mutu8,usize,*mutusize)->bool>
 field DataVtableV1.native_effect_count offset=144 type=Option<unsafeextern"C"fn(*conststd::ffi::c_void)->usize>
 field DataVtableV1.native_effect_name_at offset=152 type=Option<unsafeextern"C"
 fn(*conststd::ffi::c_void,usize,*mutu8,usize,*mutusize)->bool>
+field DataVtableV1.champion_roster_ready offset=160 type=Option<unsafeextern"C"fn(*conststd::ffi::c_void)->bool>
+field DataVtableV1.manager_profiles offset=168 type=Option<unsafeextern"C"
+fn(*conststd::ffi::c_void,*mutManagerProfileV1,usize)->usize>
+field DataVtableV1.manager_offers offset=176 type=Option<unsafeextern"C"
+fn(*conststd::ffi::c_void,*mutManagerOfferV1,usize)->usize>
+field DataVtableV1.manager_changes offset=184 type=Option<unsafeextern"C"
+fn(*conststd::ffi::c_void,*mutManagerChangeV1,usize)->usize>
+field DataVtableV1.manager_pending_move offset=192 type=Option<unsafeextern"C"fn(*conststd::ffi::c_void,*mutManagerMoveV1)->
+bool>
+field DataVtableV1.manager_renewal offset=200 type=Option<unsafeextern"C"fn(*conststd::ffi::c_void,*mutManagerRenewalV1)->
+bool>
 layout UiVtableV1 align=8
 size UiVtableV1 = 184
 field UiVtableV1.size offset=0 type=usize
@@ -978,6 +1006,55 @@ field InputV1.target offset=8 type=InputTargetV1
 field InputV1.x offset=56 type=u64
 field InputV1.y offset=64 type=u64
 const CHAMPION_BRIEF_TAG_CAP = 12
+layout ManagerProfileV1 align=8
+size ManagerProfileV1 = 96
+field ManagerProfileV1.id offset=0 type=usize
+field ManagerProfileV1.name offset=8 type=StrV1
+field ManagerProfileV1.team_id offset=24 type=usize
+field ManagerProfileV1.reputation offset=32 type=i32
+field ManagerProfileV1.warnings offset=40 type=usize
+field ManagerProfileV1.wins offset=48 type=usize
+field ManagerProfileV1.losses offset=56 type=usize
+field ManagerProfileV1.titles offset=64 type=usize
+field ManagerProfileV1.salary offset=72 type=f64
+field ManagerProfileV1.since offset=80 type=i32
+field ManagerProfileV1.contract_until offset=84 type=i32
+field ManagerProfileV1.player offset=88 type=bool
+layout ManagerOfferV1 align=8
+size ManagerOfferV1 = 56
+field ManagerOfferV1.manager_id offset=0 type=usize
+field ManagerOfferV1.team_id offset=8 type=usize
+field ManagerOfferV1.created offset=16 type=i32
+field ManagerOfferV1.deadline offset=20 type=i32
+field ManagerOfferV1.salary offset=24 type=f64
+field ManagerOfferV1.years offset=32 type=usize
+field ManagerOfferV1.forced offset=40 type=bool
+field ManagerOfferV1.approach offset=41 type=bool
+field ManagerOfferV1.offer_index offset=48 type=usize
+layout ManagerMoveV1 align=8
+size ManagerMoveV1 = 48
+field ManagerMoveV1.manager_id offset=0 type=usize
+field ManagerMoveV1.team_id offset=8 type=usize
+field ManagerMoveV1.date offset=16 type=i32
+field ManagerMoveV1.salary offset=24 type=f64
+field ManagerMoveV1.years offset=32 type=usize
+field ManagerMoveV1.demand offset=40 type=u32
+field ManagerMoveV1.fired offset=44 type=bool
+layout ManagerRenewalV1 align=8
+size ManagerRenewalV1 = 48
+field ManagerRenewalV1.manager_id offset=0 type=usize
+field ManagerRenewalV1.team_id offset=8 type=usize
+field ManagerRenewalV1.deadline offset=16 type=i32
+field ManagerRenewalV1.salary offset=24 type=f64
+field ManagerRenewalV1.years offset=32 type=usize
+field ManagerRenewalV1.probation offset=40 type=bool
+layout ManagerChangeV1 align=8
+size ManagerChangeV1 = 40
+field ManagerChangeV1.date offset=0 type=i32
+field ManagerChangeV1.team_id offset=8 type=usize
+field ManagerChangeV1.old_manager_id offset=16 type=usize
+field ManagerChangeV1.new_manager_id offset=24 type=usize
+field ManagerChangeV1.reason offset=32 type=u32
 layout ChampionBriefV1 align=8
 size ChampionBriefV1 = 216
 field ChampionBriefV1.name offset=0 type=StrV1

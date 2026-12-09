@@ -72,6 +72,8 @@ pub fn contract_dump() -> String {
         ("GameModeKindV1", GameModeKindV1::VARIANTS),
         ("SettingTargetV1", SettingTargetV1::VARIANTS),
         ("RecordKindV1", RecordKindV1::VARIANTS),
+        ("ManagerChangeReasonV1", ManagerChangeReasonV1::VARIANTS),
+        ("ManagerContractDemandV1", ManagerContractDemandV1::VARIANTS),
         ("TextAlignXV1", TextAlignXV1::VARIANTS),
         ("TextAlignYV1", TextAlignYV1::VARIANTS),
         ("ProjectileMoveKindV1", ProjectileMoveKindV1::VARIANTS),
@@ -266,6 +268,8 @@ pub fn contract_dump() -> String {
         linear_move_speed: Option<unsafe extern "C" fn(*const std::ffi::c_void, *mut usize) -> bool>,
         may_adjust_range: Option<unsafe extern "C" fn(*const std::ffi::c_void) -> bool>,
         range_adjust: Option<unsafe extern "C" fn(*const std::ffi::c_void, *const EntityViewV1, *const EntityViewV1) -> u64>,
+        may_bonus_range: Option<unsafe extern "C" fn(*const std::ffi::c_void) -> bool>,
+        range_bonus: Option<unsafe extern "C" fn(*const std::ffi::c_void, *const EntityViewV1) -> u64>,
     });
 
     dump_struct!(out, PassiveVtableV1 {
@@ -508,6 +512,7 @@ pub fn contract_dump() -> String {
         remove: Option<unsafe extern "C" fn(*mut std::ffi::c_void, *const u8, usize) -> bool>,
         key_count: Option<unsafe extern "C" fn(*const std::ffi::c_void) -> usize>,
         key_at: Option<unsafe extern "C" fn(*const std::ffi::c_void, usize, *mut u8, usize, *mut usize) -> bool>,
+        save_namespace_ready: Option<unsafe extern "C" fn(*const std::ffi::c_void, *mut u64) -> u32>,
     });
 
     dump_struct!(out, NetVtableV1 {
@@ -515,6 +520,7 @@ pub fn contract_dump() -> String {
         send_command: Option<unsafe extern "C" fn(*mut std::ffi::c_void, *const u8, usize, *const u8, usize) -> bool>,
         take_events: Option<unsafe extern "C" fn(*mut std::ffi::c_void) -> usize>,
         taken_event_at: Option<unsafe extern "C" fn(*const std::ffi::c_void, usize, *mut u8, usize, *mut usize, *mut u8, usize, *mut usize) -> bool>,
+        answer_manager_offer: Option<unsafe extern "C" fn(*mut std::ffi::c_void, usize, usize, i32, bool) -> bool>,
     });
 
     dump_struct!(out, DataVtableV1 {
@@ -538,6 +544,12 @@ pub fn contract_dump() -> String {
         client_main_tab_name: Option<unsafe extern "C" fn(*const std::ffi::c_void, *mut u8, usize, *mut usize) -> bool>,
         native_effect_count: Option<unsafe extern "C" fn(*const std::ffi::c_void) -> usize>,
         native_effect_name_at: Option<unsafe extern "C" fn(*const std::ffi::c_void, usize, *mut u8, usize, *mut usize) -> bool>,
+        champion_roster_ready: Option<unsafe extern "C" fn(*const std::ffi::c_void) -> bool>,
+        manager_profiles: Option<unsafe extern "C" fn(*const std::ffi::c_void, *mut ManagerProfileV1, usize) -> usize>,
+        manager_offers: Option<unsafe extern "C" fn(*const std::ffi::c_void, *mut ManagerOfferV1, usize) -> usize>,
+        manager_changes: Option<unsafe extern "C" fn(*const std::ffi::c_void, *mut ManagerChangeV1, usize) -> usize>,
+        manager_pending_move: Option<unsafe extern "C" fn(*const std::ffi::c_void, *mut ManagerMoveV1) -> bool>,
+        manager_renewal: Option<unsafe extern "C" fn(*const std::ffi::c_void, *mut ManagerRenewalV1) -> bool>,
     });
 
     dump_struct!(out, UiVtableV1 {
@@ -628,6 +640,56 @@ pub fn contract_dump() -> String {
     dump_struct!(out, InputV1 { kind: u32, target: InputTargetV1, x: u64, y: u64 });
 
     out.push_str(&format!("const CHAMPION_BRIEF_TAG_CAP = {}\n", CHAMPION_BRIEF_TAG_CAP));
+
+    dump_struct!(out, ManagerProfileV1 {
+        id: usize,
+        name: StrV1,
+        team_id: usize,
+        reputation: i32,
+        warnings: usize,
+        wins: usize,
+        losses: usize,
+        titles: usize,
+        salary: f64,
+        since: i32,
+        contract_until: i32,
+        player: bool,
+    });
+    dump_struct!(out, ManagerOfferV1 {
+        manager_id: usize,
+        team_id: usize,
+        created: i32,
+        deadline: i32,
+        salary: f64,
+        years: usize,
+        forced: bool,
+        approach: bool,
+        offer_index: usize,
+    });
+    dump_struct!(out, ManagerMoveV1 {
+        manager_id: usize,
+        team_id: usize,
+        date: i32,
+        salary: f64,
+        years: usize,
+        demand: u32,
+        fired: bool,
+    });
+    dump_struct!(out, ManagerRenewalV1 {
+        manager_id: usize,
+        team_id: usize,
+        deadline: i32,
+        salary: f64,
+        years: usize,
+        probation: bool,
+    });
+    dump_struct!(out, ManagerChangeV1 {
+        date: i32,
+        team_id: usize,
+        old_manager_id: usize,
+        new_manager_id: usize,
+        reason: u32,
+    });
 
     dump_struct!(out, ChampionBriefV1 {
         name: StrV1,

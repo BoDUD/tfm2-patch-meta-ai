@@ -132,6 +132,8 @@ impl StableServerCtx<'_> {
 
     /// Reads a settings fragment as JSON. Empty `path` = whole document;
     /// dot-separated segments descend objects (numeric segment = array index).
+    /// SoloRank returns a document with a null override on a supported server.
+    /// An older host returns None and rejects writes.
     pub fn setting_get_json(&self, target: SettingTargetV1, path: &str) -> Option<String> {
         let f = slot!(self.table(), ServerVtableV1, setting_get_json)?;
         let mut len = 0usize;

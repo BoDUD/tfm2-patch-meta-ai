@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use crate::advisor::Damage;
 use crate::meta::Meta;
@@ -235,4 +235,32 @@ pub fn add_our_news(news: OurNews) {
 
 pub fn our_news() -> Vec<OurNews> {
     OUR_NEWS.read().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// 选人时游戏给的可选英雄（2.16.0）：每场 BP 第一手记一次（加上已选、已禁的），客户端拿去并进平衡账本，那就是这个存档的
+/// 英雄池（用户：「LOL only反选的这个mod英雄会屏蔽掉官方的英雄 但是我们自带的英雄削弱还会去进行那些英雄的削弱和增强」）
+static DRAFT_POOL: Mutex<Option<(std::collections::HashSet<String>, u32)>> = Mutex::new(None);
+
+/// 一场 BP 看到的英雄
+pub fn note_draft_pool(names: impl IntoIterator<Item = String>) {
+    let mut guard = DRAFT_POOL.lock().unwrap_or_else(PoisonError::into_inner);
+    let (set, drafts) = guard.get_or_insert_with(Default::default);
+    set.extend(names);
+    *drafts += 1;
+}
+
+/// 上次拿走以后看到的英雄和 BP 场数（None：一场也没有）
+pub fn take_draft_pool() -> Option<(std::collections::HashSet<String>, u32)> {
+    DRAFT_POOL.lock().unwrap_or_else(PoisonError::into_inner).take()
+}
+
+/// 打开的存档自己的编号（服务端说的，`server::save_id`；2.16.0：实时胜率的记录按存档分开）
+static SAVE_ID: RwLock<Option<String>> = RwLock::new(None);
+
+pub fn set_save_id(id: Option<String>) {
+    *SAVE_ID.write().unwrap_or_else(PoisonError::into_inner) = id;
+}
+
+pub fn save_id() -> Option<String> {
+    SAVE_ID.read().unwrap_or_else(PoisonError::into_inner).clone()
 }

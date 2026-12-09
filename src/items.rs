@@ -32,9 +32,34 @@ use serde_json::Value;
 
 use crate::diag;
 
-/// The item pack (its catalog) and the equipment mod (the published builds).
+/// The item pack (its catalog) and the equipment mod (the published builds): the official ones.
 pub const ITEMS_MOD: &str = "alele_runes_and_items";
 pub const BUILDS_MOD: &str = "alele_equipment_selection";
+/// 游戏 0.8.0 用的 4+6 是另装的两个包，各有各的文件夹和数据（12-03 装的叫 *_beta，12-09 起叫 *_080）。按这个顺序找生效的那一版
+/// （2.16.0；用户：「好像46的装备补丁图标的显示也出现问题了」——0.8.0 上官方版挂不上去，0.8.0 版又没启用，4+6 整个没生效）
+pub const ITEMS_MODS: [&str; 3] = ["alele_runes_and_items_080", "alele_runes_and_items_beta", ITEMS_MOD];
+pub const BUILDS_MODS: [&str; 3] = ["alele_equipment_selection_080", "alele_equipment_selection_beta", BUILDS_MOD];
+
+/// 正在生效的 4+6 装备包（None：没有，不做装备平衡、不画它的图标）
+pub fn items_mod() -> Option<&'static str> {
+    active(&ITEMS_MODS)
+}
+
+/// 正在生效的 4+6 选择器（发布出装路线的那个）
+pub fn builds_mod() -> Option<&'static str> {
+    active(&BUILDS_MODS)
+}
+
+/// mods.json 里启用的那一版；官方版不支持游戏 0.8.0（4+6 作者的说明，游戏日志里是 `unsupported PE build`），0.8.0 上只启用
+/// 官方版等于没装。mods.json 读不到（测试）时：有文件夹的那一版
+fn active(ids: &[&'static str; 3]) -> Option<&'static str> {
+    let official_runs = crate::compat::game_version().is_none_or(|v| v < (0, 8, 0));
+    let usable = ids.iter().copied().filter(|id| *id != ids[2] || official_runs);
+    match crate::compat::get().enabled.as_ref() {
+        Some(enabled) => usable.into_iter().find(|id| enabled.iter().any(|e| e == id)),
+        None => usable.into_iter().find(|id| mod_folder(id).is_some_and(|p| p.is_dir())),
+    }
+}
 /// The pack's buff on an item's holder (`item_owned_<mod id>_<key>_<8 hex>`).
 pub const OWNED: &str = "item_owned_";
 /// This mod's buff that changes an item's numbers on its holder (`<prefix><n>`, n = the item's place in the catalog).
@@ -310,7 +335,9 @@ impl Catalog {
     }
 
     fn find_owned(&self, name: &str, buff: &BuffV1) -> Option<usize> {
-        let rest = name.strip_prefix(OWNED)?.strip_prefix(self.mod_id.as_str())?.strip_prefix('_')?;
+        // 0.8.0 版的装备表叫 alele_runes_and_items_080，可它的 DLL 在比赛里给持有者挂的 buff 还是官方的名字（2.16.0）
+        let after = name.strip_prefix(OWNED)?;
+        let rest = [self.mod_id.as_str(), ITEMS_MOD].iter().find_map(|id| after.strip_prefix(id)?.strip_prefix('_'))?;
         // `<key cut short>_<8 hex>`
         let (stem, hash) = rest.rsplit_once('_')?;
         if hash.len() != 8 || !hash.chars().all(|c| c.is_ascii_hexdigit()) || stem.is_empty() {
@@ -357,7 +384,17 @@ fn mod_folder(id: &str) -> Option<PathBuf> {
 pub const ITEMS_DIR_ENV: &str = "PATCH_META_AI_ITEMS_DIR";
 
 static CATALOG: LazyLock<Option<Arc<Catalog>>> = LazyLock::new(|| {
-    let path = mod_folder(ITEMS_MOD)?.join("item-catalog.json");
+    let Some(id) = items_mod() else {
+        diag::log(&format!(
+            "[items] no 4+6 item pack is in use ({}; the official pack does not run on game 0.8.0): no item balance",
+            match crate::compat::get().enabled.as_ref() {
+                Some(e) => format!("enabled: {}", e.iter().filter(|m| m.starts_with("alele_")).cloned().collect::<Vec<_>>().join(", ")),
+                None => "mods.json not readable".to_string(),
+            }
+        ));
+        return None;
+    };
+    let path = mod_folder(id)?.join("item-catalog.json");
     let text = std::fs::read_to_string(&path).ok()?;
     let cat = Catalog::parse(&text);
     match &cat {
@@ -442,7 +479,7 @@ const REFRESH_EVERY: std::time::Duration = std::time::Duration::from_secs(20);
 static READING: Mutex<bool> = Mutex::new(false);
 
 fn builds_path() -> Option<PathBuf> {
-    Some(mod_folder(BUILDS_MOD)?.join("ai-tail-builds.json"))
+    Some(mod_folder(builds_mod()?)?.join("ai-tail-builds.json"))
 }
 
 fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
@@ -583,6 +620,36 @@ pub fn field_lines(item: &Item, before: i32, after: i32, chinese: bool) -> Vec<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pack_in_use_is_the_enabled_one_that_runs_on_this_game() {
+        let _serial = crate::tests::serial();
+        let enabled = |ids: &[&str]| {
+            crate::compat::set(crate::compat::Others { enabled: Some(ids.iter().map(|s| s.to_string()).collect()) });
+        };
+        crate::compat::set_game_version((0, 8, 0));
+        enabled(&["patch_meta_ai", "alele_equipment_selection"]);
+        assert_eq!((items_mod(), builds_mod()), (None, None), "the official pack on 0.8.0 does not run");
+        enabled(&["alele_runes_and_items_080", "alele_equipment_selection_080"]);
+        assert_eq!((items_mod(), builds_mod()), (Some("alele_runes_and_items_080"), Some("alele_equipment_selection_080")));
+        crate::compat::set_game_version((0, 7, 3));
+        enabled(&["alele_runes_and_items", "alele_equipment_selection"]);
+        assert_eq!((items_mod(), builds_mod()), (Some(ITEMS_MOD), Some(BUILDS_MOD)));
+        enabled(&[]);
+        assert_eq!(items_mod(), None);
+        crate::compat::set(crate::compat::Others::default());
+    }
+
+    #[test]
+    fn the_080_pack_s_items_are_told_by_the_official_buff_name_too() {
+        let cat = Catalog {
+            mod_id: "alele_runes_and_items_080".into(),
+            items: vec![Item { key: "item_t5_abc".into(), name: "x".into(), tier: 5, equipment: true, stats: vec![], icon: String::new() }],
+            ..Catalog::default()
+        };
+        assert_eq!(cat.owned_item("item_owned_alele_runes_and_items_item_t5_abc_0123abcd", &BuffV1::named("x")), Some(0));
+        assert_eq!(cat.owned_item("item_owned_alele_runes_and_items_080_item_t5_abc_0123abcd", &BuffV1::named("y")), Some(0));
+    }
 
     pub(crate) const CATALOG_TEXT: &str = r#"{"version": 1, "sourceModId": "alele_runes_and_items", "items": [
         {"gameKey": "item_t1_0_0_0_0_0_0_0", "name": "十字镐", "tier": 1, "itemKind": "equipment",

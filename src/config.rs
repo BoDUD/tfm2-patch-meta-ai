@@ -102,6 +102,8 @@ pub struct Config {
     /// 主题版本（2.14.0，`crate::theme`）：每几个游戏版本出一次（0 = 不出），那一类加强多少（百分比）
     pub balance_theme_every: u32,
     pub balance_theme_step: i32,
+    /// 赛季大补丁（2.16.0，`balance::season_patch`）：新赛季第一个版本调得更多、更大，按职业定赛季方向
+    pub balance_season: bool,
     /// AI 战队的风格（2.14.0，`crate::styles`）：照风格选人每一手最多让出多少胜率点（0 = 不用风格）
     pub ai_style: f32,
     pub tier_list: Switch,
@@ -211,6 +213,7 @@ impl Default for Config {
             objective_max: crate::objectives::DEFAULT_TARGETS.max,
             balance_theme_every: 3,
             balance_theme_step: 8,
+            balance_season: true,
             ai_style: 1.0,
             tier_list: Switch::Auto,
             patches: 12.0,
@@ -244,7 +247,7 @@ impl Default for Config {
             draft_overlay: true,
             grid_values: true,
             lane_tags: true,
-            live_win_chance: true,
+            live_win_chance: false,
             panel_opacity: 60.0,
             meta_page: true,
             report: true,
@@ -384,6 +387,7 @@ fn apply(cfg: &mut Config, key: &str, value: &str) -> Result<(), String> {
         // 2.14.0：主题版本、AI 风格（补丁预告、比赛新闻 2.14.5 删了）
         "balance_theme_every" => cfg.balance_theme_every = number(value)?.round().clamp(0.0, 20.0) as u32,
         "balance_theme_step" => cfg.balance_theme_step = number(value)?.round().clamp(1.0, 30.0) as i32,
+        "balance_season" => cfg.balance_season = flag(value)?,
         "ai_style" => cfg.ai_style = number(value)?.clamp(0.0, 5.0),
         "item_balance_skip" => cfg.item_balance_skip = crate::edits::list(value),
         "recency" if value.trim().eq_ignore_ascii_case("auto") => cfg.recency_auto = true,
@@ -636,7 +640,7 @@ pub fn summary(c: &Config) -> String {
          balance={} balance_count={} balance_max={} balance_per_point={} balance_unpicked={} item_balance={} item_balance_count={} item_balance_max={} \
          item_balance_users={} item_balance_band={} item_balance_per_point={} balance_skip=[{}] item_balance_skip=[{}] \
          objective_balance={} objective_length={}-{} objective_drake={}-{} objective_baron={}-{} objective_step={} objective_max={} \
-         balance_theme_every={} balance_theme_step={} ai_style={}",
+         balance_theme_every={} balance_theme_step={} balance_season={} ai_style={}",
         c.ban_pick.as_str(),
         if c.coach { "on" } else { "off" },
         if c.ai_bp { "on" } else { "off" },
@@ -712,6 +716,7 @@ pub fn summary(c: &Config) -> String {
         c.objective_max,
         c.balance_theme_every,
         c.balance_theme_step,
+        if c.balance_season { "on" } else { "off" },
         c.ai_style
     )
 }
@@ -893,6 +898,13 @@ objective_max=100
 ;                调整，版本风向隔一段时间变一次。0 = 不出主题。要先开 balance。
 balance_theme_every=3
 balance_theme_step=8
+; balance_season : the first game patch of a new season is a season patch, like League's preseason: twice
+;                the champions and 1.5 times the step, and the class whose champions win most as a whole is
+;                nerfed 10% together, the one that wins least buffed 10% (outside 49-51% only). No theme that
+;                patch. Needs balance=on.
+; balance_season : 新赛季的第一个游戏版本出赛季大补丁（学英雄联盟季前赛）：调整的英雄翻倍、幅度上限 1.5 倍，整体胜率最高的
+;                职业一起削弱 10%、最低的一起加强 10%（在 49%–51% 以外才动），这一版不再出主题版本。要先开 balance。
+balance_season=on
 ; ai_style : with ai_bp, every AI team keeps a style of its own from its matches (dive, poke,
 ;                late game, its favourite classes ...) and picks toward it, giving up at most this many
 ;                win-rate points a pick for it. 0 = no styles, up to 5. Its style shows on the ban/pick
@@ -1017,8 +1029,9 @@ unranked=keep
 ; lane_tags     : under each pick (both teams), its lane and its win rate there / 双方每个已选英雄下面的位置和它在这一路的胜率
 ;                 with no position lock seating your opponent, this mod seats it (else its tags could not follow its champions)
 ;                 没有位置锁给你的对手排分路时，由电竞大脑来排（游戏自己排的话读不出谁坐哪，标签只能收起来）
-; live_win_chance : in a match, a win-chance bar and curve under the clock (off: matches are not recorded for it either)
-;                 比赛画面上比赛时间下面的实时胜率条和曲线；关掉时也不再记录比赛
+; live_win_chance : in a match, a win-chance bar and curve under the clock (off: matches are not recorded for it either;
+;                 off by default since 2.16.0)
+;                 比赛画面上比赛时间下面的实时胜率条和曲线；关掉时也不再记录比赛（2.16.0 起默认关）
 ; panel_opacity : how opaque the two panels' background is, 0-100 (percent); once both teams
 ;                 the panel sits on a pick column's fifth pick: once that pick is in (left panel:
 ;                 blue's, right panel: red's) it drops to a third, so the pick shows through
@@ -1030,7 +1043,7 @@ unranked=keep
 draft_overlay=on
 grid_values=on
 lane_tags=on
-live_win_chance=on
+live_win_chance=off
 panel_opacity=60
 meta_page=on
 

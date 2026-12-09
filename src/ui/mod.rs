@@ -339,8 +339,9 @@ pub fn tick(ui: &mut impl Ui, scene: Option<ClientSceneKindV1>, cfg: &crate::con
     }
     // 收件箱里电竞大脑的长新闻能往下滚（2.14.4）
     time(Part::Page, || st.news.tick(ui, &clicks));
-    // 比赛画面上的实时胜率（2.15.0）
-    time(Part::Page, || st.live.tick(ui, frame, cfg.live_win_chance));
+    // 比赛画面上的实时胜率（2.15.0）；赛后的 MVP 高光回放（游戏 0.8.0 的新画面）是回放片段，不画（2.16.0）
+    let live_on = cfg.live_win_chance && scene != Some(ClientSceneKindV1::MvpHighlight);
+    time(Part::Page, || st.live.tick(ui, frame, live_on));
 }
 
 /// A team name as a key: lower case, without the league rank the ban/pick screen appends

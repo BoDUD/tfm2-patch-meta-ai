@@ -489,6 +489,17 @@ unsafe extern "C" fn effect_range_adjust(
     })
 }
 
+unsafe extern "C" fn effect_may_bonus_range(userdata: *const c_void) -> bool {
+    guarded(false, || effect_type(userdata).inner.may_bonus_range())
+}
+
+unsafe extern "C" fn effect_range_bonus(userdata: *const c_void, caster: *const EntityViewV1) -> u64 {
+    guarded(0, || {
+        let Some(caster) = (unsafe { StableEntityView::from_raw(caster) }) else { return 0 };
+        effect_type(userdata).inner.range_bonus(&caster)
+    })
+}
+
 static EFFECT_TYPE_VTABLE: EffectTypeVtableV1 = EffectTypeVtableV1 {
     size: size_of::<EffectTypeVtableV1>(),
     destroy: Some(effect_destroy),
@@ -506,6 +517,8 @@ static EFFECT_TYPE_VTABLE: EffectTypeVtableV1 = EffectTypeVtableV1 {
     linear_move_speed: Some(effect_linear_move_speed),
     may_adjust_range: Some(effect_may_adjust_range),
     range_adjust: Some(effect_range_adjust),
+    may_bonus_range: Some(effect_may_bonus_range),
+    range_bonus: Some(effect_range_bonus),
 };
 
 pub(crate) fn effect_type_to_reg(inner: Box<dyn StableEffectType>) -> EffectTypeRegV1 {

@@ -104,15 +104,28 @@ impl StableDraftHook for CoachHook {
     }
 
     fn decide_ban(&self, ctx: &StableDraftContext<'_>) -> Option<usize> {
+        note_pool(ctx);
         coach_decide(ctx, true).or_else(|| ai_decide(ctx, true))
     }
 
     fn decide_pick(&self, ctx: &StableDraftContext<'_>) -> Option<usize> {
+        note_pool(ctx);
         coach_decide(ctx, false).or_else(|| ai_decide(ctx, false))
     }
 
     fn decide_positions(&self, ctx: &StableDraftContext<'_>) -> Option<Vec<usize>> {
         seat_decide(ctx)
+    }
+}
+
+/// 一场 BP 的第一手（还没人选、没人禁）：游戏给的可选英雄就是这个存档的英雄池，记下来（2.16.0，[`shared::note_draft_pool`]）
+fn note_pool(ctx: &StableDraftContext<'_>) {
+    if ctx.is_explore() || !(ctx.ally_bans().is_empty() && ctx.enemy_bans().is_empty() && ctx.ally_picks().is_empty() && ctx.enemy_picks().is_empty()) {
+        return;
+    }
+    let names: Vec<String> = ctx.available_champions().iter().filter_map(|id| ctx.champion_name(*id).map(str::to_string)).collect();
+    if !names.is_empty() {
+        shared::note_draft_pool(names);
     }
 }
 

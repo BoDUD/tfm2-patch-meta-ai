@@ -54,6 +54,20 @@
 - **地狱人机（Hell Draft AI，`hell_draft_ai`）**：它整手决定 AI 队伍的 BP，几乎没有随机性，主要按存档胜率（它自己的统计）和属性给英雄评级。检测到它启用且接管 AI 队伍时，本 Mod 按它的方式预测对方：每个英雄加上它的偏好（本版本 AI 队伍的选用 + 禁用率，和它 `cache/history.json` 里的胜率，各最多约 ±0.5 对数几率），"敌可能"和推演里对方的选人按这个偏好；对方的禁用（敌禁? 和推演）按"最强位置的强度 + 偏好"排序，而不是按禁掉后我方损失多少。它的 `ally_draft_ai` 开着时 `diag.log` 会提醒：本 Mod 的教练托管排在最后，复盘显示被盖掉时在它的配置器（F7）里关掉"我方 AI"。本 Mod 只读它的文件，不改。另外它算作"接管 AI 选人的 Mod"：`ban_pick=auto` 时让给它。
 - `diag.log` 里的模型检验行（`[model] model check ...`）以前可能因为排队的拟合被跳过而不出现，现在总会写。
 
+## 2.16.0：适配游戏 0.8.0；赛季大补丁；只平衡存档能选的英雄
+
+用户 12-09（游戏当天更新到 0.8.0）：「电脑大脑看看要不要维护 游戏更新到0.8.0了 看看有没有功能冲突的 或者可以先做的功能」，接着「好像46的装备补丁图标的显示也出现问题了」「还有可以学LOl官方加入赛季大补丁吧」「LOL only反选的这个mod英雄会屏蔽掉官方的英雄 但是我们自带的英雄削弱还会去进行那些英雄的削弱和增强」，看完清单「开工，全部做」。
+
+- **SDK 0.8.0**：`vendor/mod-api-stable` 换成游戏 0.8.0 自带的（ABI 13，只加不改，老游戏照样能用）。赛后的 MVP 高光回放（0.8.0 新画面）以前不认识，被当成管理界面照常干活；现在算比赛画面，不做事，实时胜率也不画。
+- **读档卡顿**：读档后要是存下的英雄名单和游戏数的对不上，以前一帧问一个名字，0.8.0 上一帧第一问要 40 ms 左右，356 个名字连卡了约 19 秒（日志只记了前 40 帧）。日志里同一帧第一问 39 ms、接着再问两个只多 1 ms，所以现在第一问之后的问题便宜就在同一帧里接着读；同一帧的第二问也贵这一帧就停，连着两帧都这样才一帧一个（偶尔被系统卡一下量出来的贵不算，不然又是十几秒的连卡），`diag.log` 写一行 `[probe] champion list: a frame's first question took …, the next one …`。0.8.0 新加的「英雄名单绑好了没有」（`champion_roster_ready`）绑好之前不问。
+- **4+6**：0.8.0 上官方版 4+6 挂不上去（游戏日志 `unsupported PE build`），另装的 0.8.0 版是 `*_080`（12-03 装的时候叫 `*_beta`）。`items::items_mod` / `builds_mod` 按 mods.json 挑生效的那一版（0.8.0 版优先，官方版在游戏 0.8.0 以上算没装）；都没生效就不做装备平衡、不画它的图标（`diag.log`：`[items] no 4+6 item pack is in use`）。0.8.0 版的装备表叫 `alele_runes_and_items_080`，可它在比赛里给持有者挂的 buff 还是官方的名字，两种都认。用户看到的装备补丁图标坏掉：12-03 起 4+6 在游戏里整个没生效（只启用了官方的选择器），它的图标图集没加载；启用 0.8.0 版两个包就回来。
+- **英雄池**：平衡补丁以前对存档里全部英雄出补丁，LoL-only 这类 Mod 拿出选人池的官方英雄没人能选，每个版本都被当成冷门英雄加强。现在每场 BP 第一手（`draft::note_pool`）记下游戏给的可选英雄，账本里存每个英雄最后一次出现在第几场 BP（`balance::note_pool` / `pool`），池子按最近 150 场 BP 算（存档中途开的 LoL-only，之前 BP 里的官方英雄过一阵就不算了）；记到 3 场 BP 以后，各自的调整、冷门加强、主题版本、赛季方向都只在池子里挑，池子外的英雄强度不动、公告里也没有它们。
+- **没有战队的存档**：0.8.0 的「记者」身份、被解雇还没下家的经理拿不到玩家的战队，以前电竞大脑整个不干活。现在进游戏 10 秒还拿不到战队就按「没有战队」打开存档（`client::NO_TEAM`）：模型、AI 选人、实时胜率、版本分析页照常，梯队表和对手侦察跳过，平衡补丁照常生效但没有收件箱可写，不写公告（`diag.log`：`save open: the player has no team …`）。记者席的胜负预测旁边显示胜率这次没做：记者存档的主页是 `home:reporter_desk_ui`（应该挂在 `main.top.right.home`，没导出过），预测按 `reporter_component/prediction_section` 分组（`#label`、`#count` 是文字标签），每一行 `prediction_row` 的两队是 `#picks.team1` / `#picks.team2` 两个 `color_selectable`，比分是 `#score.s0..s2`，右边 `#state` 是文字标签。界面导出里 97 个 `color_selectable` 一个都读不出字，所以 Mod 认不出一行是哪两队；要做得按分组标题和行的顺序去对赛程（`schedule_get_json` 只有日期和「第几轮第几场」，两队在联赛记录里），先要一个记者存档在记者席上导出一次界面。记者的收件箱在哪也要那时候看。
+- **实时胜率**：大地图 12-02 关掉以后比赛中位数 11 分钟，第 10 分钟领先的一方赢了 87.8%，数据接近一眼看出谁赢；拟合以前整步走牛顿法，来回越跳越远，系数到了每千经济 +10097、阵容 ×112。现在一步最多挪 1，走了目标没变好就减半（回溯线搜索）；新记的比赛带存档编号（`"s"`），这个存档够 40 场就只用它的；显示的胜率在 1% 到 99% 之间。用用户的 5016 场记录重拟合：第 10 分钟每千经济 +0.14、击杀 +0.06、小龙 +0.32，留出的最新五分之一上对数损失 0.418（起始值 0.450）。手动检验：`PMA_WINPROB=<文件> cargo test --lib fit_a_real_file -- --ignored --nocapture`。
+- **实时胜率默认关**（用户 12-09：「实时胜率默认关闭吧」）：`live_win_chance` 的默认值和模板改成 off，要看的在设置里写 `live_win_chance=on`。
+- **赛季大补丁**（`balance_season`，默认开）：游戏新赛季（版本号年份变了）的第一个正式版本，调整的英雄、冷门加强、装备都翻倍（英雄最多 60），单次幅度上限 1.5 倍；再定赛季方向：池子里场次够的英雄按职业算整体胜率，最强又高于 51% 的那一类整体削弱 10%，最弱又低于 49% 的那一类整体加强 10%，叠在各自的调整上（累计不过 80%）。这一版不出主题版本。新闻标题「电竞大脑赛季大补丁」，开头写赛季方向；游戏补丁公告里按职业整体调的英雄用理由 `pma_season_up_*` / `pma_season_down_*`（17 种语言）。塔和龙不碰。
+- 0.8.0 别的新内容和电竞大脑的关系：「临场教练」的战力分析室里的「版本梯度」读的是分析师梯度表，就是电竞大脑自动维护的那张；「下一个对手分析」「我方选手英雄池」只给统计，和 F8 的对手侦察、我的选手重叠但不冲突。表演赛（标题画面，不在存档里）电竞大脑不参与，也不会带进任何存档的平衡补丁。「战术指南」是说明弹窗。
+
 ## 2.15.7：写文件不再卡住比赛和主线程
 
 用户：「为什么过日变这么慢」「电竞大脑是我们的吧？如果这个引发卡顿我们就应该优化」。
@@ -119,7 +133,7 @@
 - **从哪学**：服务端预演每一场正式比赛（十名选手，包括别的队的比赛）时，每 30 秒记一行局面，比赛结束看哪边水晶还在就知道谁赢，整场一行写进 Mod 文件夹的 `winprob.jsonl`（最近 4000 场）。不到 40 场时用一组先验系数（经济每千约 +0.25、大龙增益 +0.6、塔 +0.15……）；之后每多五十场左右在后台重新拟合一次（往先验靠，牛顿法），拿最近两成的比赛检验，`diag.log` 写一行 `[winprob] fitted on N matches ...`（检验的对数损失、各项在 10 分钟时的系数）。只读场上，不改比赛。
 - **小龙、大龙是谁拿的**：游戏不告诉 Mod。看它死的那一刻离它最近的三个英雄哪队多。大龙增益按拿到以后 150 秒算。
 - **读得省**：后台每天要预演几十场，所以平时每 30 tick 只看认得的几条龙和两个水晶，每 10 秒才全场找一遍新刷出来的；选手和塔只在要记一行、算一次胜率、或者有龙刚死的时候才读。每 tick 只问一次「比赛结束没」。
-- **设置**：`live_win_chance`（默认开）；关掉时不显示，也不再记录比赛。
+- **设置**：`live_win_chance`（2.16.0 起默认关）；关掉时不显示，也不再记录比赛。
 - **日志**：`[winprob]`（经济从哪读的、第一场记下、每次拟合）、`[ui] the live win chance is shown under the match clock`。
 
 ## 2.14.5：选人格下面的标签跟着格子里的英雄走；AI 队的分路；删掉比赛新闻和补丁预告
@@ -434,7 +448,7 @@
 | `[screen]` | `draft_overlay` | on | 选人界面的胜率和建议，以及战术界面、首发界面的推荐 |
 | | `grid_values` | on | 英雄卡片上的价值 |
 | | `lane_tags` | on | 双方已选英雄脚下的位置和它在这一路的胜率（2.14.3；以前只有敌方的位置条；2.15.6 起嚎哭深渊生涯里不画） |
-| | `live_win_chance` | on | 比赛画面上比赛时间下面的实时胜率条和曲线（2.15.0）；关掉时也不再记录比赛 |
+| | `live_win_chance` | off | 比赛画面上比赛时间下面的实时胜率条和曲线（2.15.0；2.16.0 起默认关）；关掉时也不再记录比赛 |
 | | `panel_opacity` | 60 | 两个面板背景的不透明度（0～100）。面板在屏幕底栏的两角（选人位下方、队名左右两侧），原版和 Ban/Pick View Plus（原画 Mod）的布局里都不挡选人位；面板上方那一列选满五个后背景再降到三分之一 |
 | | `meta_page` | on | "版本分析"页（经典界面左侧菜单 / 新界面标题栏） |
 | | `balance` | off | 由本 Mod 出版本平衡补丁（每版把胜率离 48%–52% 最远的英雄调强/调弱，所有比赛生效；写进游戏自己的补丁公告和补丁历史，BP/百科的属性显示改动后的数值；开着时游戏自带的英雄补丁关掉） |
@@ -487,6 +501,8 @@
 "按胜率调整 ban/pick + 自动梯队"的思路最早来自 yudra 的创意工坊 Mod「Win-Rate Ban/Pick AI + Champion Tiers」，失效原因见 [docs/background.md](docs/background.md)。选人界面标注、高级统计、对手位置标签等功能方向受 Bowsori 的「Drafter's Toolbox」「Terminator Draft AI」启发；UI 路径和界面重建的经验参考了 shirograhm 的开源 Mod「Riot Games Item Expansion Pack」（MIT）。本 Mod 是独立实现，代码、模型、设置和美术都是自己的。
 
 ## English
+
+2.16.0 (game 0.8.0): the SDK is game 0.8.0's (ABI 13; older games still load it); the MVP highlight replay after a set counts as a match screen (no work, no live win chance). The champion list is read on in the same frame while its questions are cheap after a frame's first (one name a frame stalled 0.8.0 for about 19 s) and only once the game says its roster is bound. The 4+6 pack in use is the enabled one that runs on this game (`*_080` / `*_beta` first; the official pack does not run on 0.8.0); none: no item balance and no icons of it. Balance patches only touch the save's champion pool: the ban/pick lists of the last 150 drafts (league_lol_only's hidden champions were buffed as unpicked every patch). Saves without a team of the player's (0.8.0's reporter, a manager without a club) open after 10 s: model, AI BP, live win chance and the meta page work; no tier list or scouting; balance rounds play without notes. The live win chance's fit no longer diverges (backtracking Newton steps of at most 1; on short base-map games it ran to +10097 a thousand gold), fits on this save's matches once it has 40 (rows carry the save id) and shows 1-99%; it is off by default now (`live_win_chance=on` to show it). Season patch (`balance_season`, on): a new season's first game patch changes twice the champions with 1.5 times the step and moves the class that wins most / least as a whole (-10% / +10%, outside 49-51% only), no theme that patch, its own title and reason codes.
 
 2.15.7 (the user: "why has the day advance become so slow" / "the esports brain is ours - if it stutters we should fix it"): files are written on a background thread (`writer`). A match's first tick wrote the balance book (`balance-<save>.json`, hundreds of KB) on its match thread while holding the book's and the runs' locks; on a hard disk opening the file once took almost 10 s and every other match thread and the main thread waited for those locks, so the whole game stood still. The balance book, `ai_tactics.json` (written at every match's start), `winprob.jsonl` (a line appended after every match) and the meta table and report are now handed to the writer: only the newest text of a file is written, through a temporary file; closing a save, reopening the same book, reading the win-chance rows and quitting the game wait for it first, so what is written is the same as before.
 

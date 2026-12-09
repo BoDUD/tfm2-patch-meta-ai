@@ -360,6 +360,7 @@ stable_code_enum!(
         GameTest = 5,
         Room = 6,
         Lobby = 7,
+        Exhibition = 8,
     }
 );
 
@@ -483,6 +484,8 @@ stable_code_enum!(
         // Writes apply from the next patch; an all-zero document reads as
         // unset and falls back to the defaults, as in the database editor.
         AutoPatch = 2,
+        // Server session only, reapplied by mods at server start.
+        SoloRank = 3,
     }
 );
 
@@ -558,6 +561,9 @@ stable_code_enum!(
         // Added at ABI level 6 (between-set feedback screen: scene-open
         // timeline + replay). Same tolerance rule: mods must skip unknown codes.
         SetFeedback = 14,
+        // Added at ABI level 13 (set MVP highlight replay shown right after a
+        // set ends, before the result screen). Same tolerance rule.
+        MvpHighlight = 15,
     }
 );
 
@@ -994,4 +1000,88 @@ pub struct ProjectileInfoV1 {
     pub caster_id: usize,
     pub team: usize,
     pub is_end: bool,
+}
+
+stable_code_enum! {
+    ManagerChangeReasonV1 { Fired = 0, Relegated = 1, PlayerArrived = 2, PlayerLeft = 3, Appointed = 4 }
+}
+
+stable_code_enum! {
+    ManagerContractDemandV1 { Standard = 0, Raise = 1, Budget = 2 }
+}
+
+/// Manager profile. The UTF-8 name is borrowed for the current client callback.
+/// Dates are Gregorian days from CE (0001-01-01 = 1).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct ManagerProfileV1 {
+    pub id: usize,
+    pub name: StrV1,
+    /// usize::MAX when unattached.
+    pub team_id: usize,
+    pub reputation: i32,
+    pub warnings: usize,
+    pub wins: usize,
+    pub losses: usize,
+    pub titles: usize,
+    pub salary: f64,
+    pub since: i32,
+    /// i32::MIN when there is no contract expiry.
+    pub contract_until: i32,
+    pub player: bool,
+}
+
+/// An unanswered club offer. Use the index, team and date from the current snapshot.
+/// Dates are Gregorian days from CE (0001-01-01 = 1).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ManagerOfferV1 {
+    pub manager_id: usize,
+    pub team_id: usize,
+    pub created: i32,
+    pub deadline: i32,
+    pub salary: f64,
+    pub years: usize,
+    pub forced: bool,
+    pub approach: bool,
+    pub offer_index: usize,
+}
+
+/// An accepted club offer awaiting the ordinary next-day move.
+/// Dates are Gregorian days from CE (0001-01-01 = 1).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ManagerMoveV1 {
+    pub manager_id: usize,
+    pub team_id: usize,
+    pub date: i32,
+    pub salary: f64,
+    pub years: usize,
+    pub demand: u32,
+    pub fired: bool,
+}
+
+/// An unanswered renewal with the player manager's current club.
+/// Dates are Gregorian days from CE (0001-01-01 = 1).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ManagerRenewalV1 {
+    pub manager_id: usize,
+    pub team_id: usize,
+    pub deadline: i32,
+    pub salary: f64,
+    pub years: usize,
+    pub probation: bool,
+}
+
+/// One club's appointment or departure. Missing manager ids are usize::MAX.
+/// Dates are Gregorian days from CE (0001-01-01 = 1).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ManagerChangeV1 {
+    pub date: i32,
+    pub team_id: usize,
+    pub old_manager_id: usize,
+    pub new_manager_id: usize,
+    pub reason: u32,
 }
