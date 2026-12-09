@@ -54,6 +54,10 @@
 - **地狱人机（Hell Draft AI，`hell_draft_ai`）**：它整手决定 AI 队伍的 BP，几乎没有随机性，主要按存档胜率（它自己的统计）和属性给英雄评级。检测到它启用且接管 AI 队伍时，本 Mod 按它的方式预测对方：每个英雄加上它的偏好（本版本 AI 队伍的选用 + 禁用率，和它 `cache/history.json` 里的胜率，各最多约 ±0.5 对数几率），"敌可能"和推演里对方的选人按这个偏好；对方的禁用（敌禁? 和推演）按"最强位置的强度 + 偏好"排序，而不是按禁掉后我方损失多少。它的 `ally_draft_ai` 开着时 `diag.log` 会提醒：本 Mod 的教练托管排在最后，复盘显示被盖掉时在它的配置器（F7）里关掉"我方 AI"。本 Mod 只读它的文件，不改。另外它算作"接管 AI 选人的 Mod"：`ban_pick=auto` 时让给它。
 - `diag.log` 里的模型检验行（`[model] model check ...`）以前可能因为排队的拟合被跳过而不出现，现在总会写。
 
+## 2.16.1：赛季大补丁默认关
+
+用户 12-09，要发布包时：「给我压缩包的话赛季大补丁默认关就行了」。`balance_season` 的默认值和模板改成 off，想要的在设置里写 `balance_season=on`。已经写了 `balance_season=on` 的设置文件照旧。
+
 ## 2.16.0：适配游戏 0.8.0；赛季大补丁；只平衡存档能选的英雄
 
 用户 12-09（游戏当天更新到 0.8.0）：「电脑大脑看看要不要维护 游戏更新到0.8.0了 看看有没有功能冲突的 或者可以先做的功能」，接着「好像46的装备补丁图标的显示也出现问题了」「还有可以学LOl官方加入赛季大补丁吧」「LOL only反选的这个mod英雄会屏蔽掉官方的英雄 但是我们自带的英雄削弱还会去进行那些英雄的削弱和增强」，看完清单「开工，全部做」。
@@ -65,7 +69,7 @@
 - **没有战队的存档**：0.8.0 的「记者」身份、被解雇还没下家的经理拿不到玩家的战队，以前电竞大脑整个不干活。现在进游戏 10 秒还拿不到战队就按「没有战队」打开存档（`client::NO_TEAM`）：模型、AI 选人、实时胜率、版本分析页照常，梯队表和对手侦察跳过，平衡补丁照常生效但没有收件箱可写，不写公告（`diag.log`：`save open: the player has no team …`）。记者席的胜负预测旁边显示胜率这次没做：记者存档的主页是 `home:reporter_desk_ui`（应该挂在 `main.top.right.home`，没导出过），预测按 `reporter_component/prediction_section` 分组（`#label`、`#count` 是文字标签），每一行 `prediction_row` 的两队是 `#picks.team1` / `#picks.team2` 两个 `color_selectable`，比分是 `#score.s0..s2`，右边 `#state` 是文字标签。界面导出里 97 个 `color_selectable` 一个都读不出字，所以 Mod 认不出一行是哪两队；要做得按分组标题和行的顺序去对赛程（`schedule_get_json` 只有日期和「第几轮第几场」，两队在联赛记录里），先要一个记者存档在记者席上导出一次界面。记者的收件箱在哪也要那时候看。
 - **实时胜率**：大地图 12-02 关掉以后比赛中位数 11 分钟，第 10 分钟领先的一方赢了 87.8%，数据接近一眼看出谁赢；拟合以前整步走牛顿法，来回越跳越远，系数到了每千经济 +10097、阵容 ×112。现在一步最多挪 1，走了目标没变好就减半（回溯线搜索）；新记的比赛带存档编号（`"s"`），这个存档够 40 场就只用它的；显示的胜率在 1% 到 99% 之间。用用户的 5016 场记录重拟合：第 10 分钟每千经济 +0.14、击杀 +0.06、小龙 +0.32，留出的最新五分之一上对数损失 0.418（起始值 0.450）。手动检验：`PMA_WINPROB=<文件> cargo test --lib fit_a_real_file -- --ignored --nocapture`。
 - **实时胜率默认关**（用户 12-09：「实时胜率默认关闭吧」）：`live_win_chance` 的默认值和模板改成 off，要看的在设置里写 `live_win_chance=on`。
-- **赛季大补丁**（`balance_season`，默认开）：游戏新赛季（版本号年份变了）的第一个正式版本，调整的英雄、冷门加强、装备都翻倍（英雄最多 60），单次幅度上限 1.5 倍；再定赛季方向：池子里场次够的英雄按职业算整体胜率，最强又高于 51% 的那一类整体削弱 10%，最弱又低于 49% 的那一类整体加强 10%，叠在各自的调整上（累计不过 80%）。这一版不出主题版本。新闻标题「电竞大脑赛季大补丁」，开头写赛季方向；游戏补丁公告里按职业整体调的英雄用理由 `pma_season_up_*` / `pma_season_down_*`（17 种语言）。塔和龙不碰。
+- **赛季大补丁**（`balance_season`，2.16.0 默认开，2.16.1 起默认关）：游戏新赛季（版本号年份变了）的第一个正式版本，调整的英雄、冷门加强、装备都翻倍（英雄最多 60），单次幅度上限 1.5 倍；再定赛季方向：池子里场次够的英雄按职业算整体胜率，最强又高于 51% 的那一类整体削弱 10%，最弱又低于 49% 的那一类整体加强 10%，叠在各自的调整上（累计不过 80%）。这一版不出主题版本。新闻标题「电竞大脑赛季大补丁」，开头写赛季方向；游戏补丁公告里按职业整体调的英雄用理由 `pma_season_up_*` / `pma_season_down_*`（17 种语言）。塔和龙不碰。
 - 0.8.0 别的新内容和电竞大脑的关系：「临场教练」的战力分析室里的「版本梯度」读的是分析师梯度表，就是电竞大脑自动维护的那张；「下一个对手分析」「我方选手英雄池」只给统计，和 F8 的对手侦察、我的选手重叠但不冲突。表演赛（标题画面，不在存档里）电竞大脑不参与，也不会带进任何存档的平衡补丁。「战术指南」是说明弹窗。
 
 ## 2.15.7：写文件不再卡住比赛和主线程
@@ -470,6 +474,7 @@
 | | `objective_step` / `objective_max` | 15 / 100 | 每个版本最多调多少、累计最多加多少（百分比；最低 -50%） |
 | | `balance_theme_every` | 3 | 每隔几个游戏版本出一次主题版本（2.14.0；热修复不算；要先开 `balance`）：挑一类英雄一起加强；0 = 不出 |
 | | `balance_theme_step` | 8 | 主题版本那一类英雄加强多少（强度百分比，1～30） |
+| | `balance_season` | off | 赛季大补丁（2.16.0；2.16.1 起默认关；要先开 `balance`）：新赛季的第一个游戏版本调整的英雄翻倍、幅度上限 1.5 倍，整体胜率最高的职业一起削弱 10%、最低的一起加强 10% |
 | `[report]` | `report` | on | 写 `meta_report.html` |
 | `[debug]` | `explore` | off | 把每个新界面的 UI 结构写进 `ui_dump_*.txt`（按 Insert 随时写一份；F9 在主界面是游戏的「设施」键） |
 | | `verbose` | off | 在 `diag.log` 里写更多细节 |
@@ -501,6 +506,8 @@
 "按胜率调整 ban/pick + 自动梯队"的思路最早来自 yudra 的创意工坊 Mod「Win-Rate Ban/Pick AI + Champion Tiers」，失效原因见 [docs/background.md](docs/background.md)。选人界面标注、高级统计、对手位置标签等功能方向受 Bowsori 的「Drafter's Toolbox」「Terminator Draft AI」启发；UI 路径和界面重建的经验参考了 shirograhm 的开源 Mod「Riot Games Item Expansion Pack」（MIT）。本 Mod 是独立实现，代码、模型、设置和美术都是自己的。
 
 ## English
+
+2.16.1: the season patch (`balance_season`) is off by default; settings that say `balance_season=on` keep it.
 
 2.16.0 (game 0.8.0): the SDK is game 0.8.0's (ABI 13; older games still load it); the MVP highlight replay after a set counts as a match screen (no work, no live win chance). The champion list is read on in the same frame while its questions are cheap after a frame's first (one name a frame stalled 0.8.0 for about 19 s) and only once the game says its roster is bound. The 4+6 pack in use is the enabled one that runs on this game (`*_080` / `*_beta` first; the official pack does not run on 0.8.0); none: no item balance and no icons of it. Balance patches only touch the save's champion pool: the ban/pick lists of the last 150 drafts (league_lol_only's hidden champions were buffed as unpicked every patch). Saves without a team of the player's (0.8.0's reporter, a manager without a club) open after 10 s: model, AI BP, live win chance and the meta page work; no tier list or scouting; balance rounds play without notes. The live win chance's fit no longer diverges (backtracking Newton steps of at most 1; on short base-map games it ran to +10097 a thousand gold), fits on this save's matches once it has 40 (rows carry the save id) and shows 1-99%; it is off by default now (`live_win_chance=on` to show it). Season patch (`balance_season`, on): a new season's first game patch changes twice the champions with 1.5 times the step and moves the class that wins most / least as a whole (-10% / +10%, outside 49-51% only), no theme that patch, its own title and reason codes.
 
