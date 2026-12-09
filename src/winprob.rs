@@ -1083,9 +1083,9 @@ mod tests {
             matches.push(Match { draft: 0.0, blue_won, rows, save: None });
         }
         let model = fit(&matches).expect("a fit");
-        for f in 0..FEATURES {
-            for k in 0..K {
-                assert!(model.coef[f][k].abs() < 30.0, "{} at {} min: {}", NAMES[f], KNOTS[k], model.coef[f][k]);
+        for (row, name) in model.coef.iter().zip(NAMES) {
+            for (c, at) in row.iter().zip(KNOTS) {
+                assert!(c.abs() < 30.0, "{name} at {at} min: {c}");
             }
         }
         let late = model.chance(10.0, &[0.0, 1.0, 3.0, 6.0, 1.0, 0.7, 0.0, 0.0, 0.0]);
