@@ -1,5 +1,5 @@
 ﻿======================================================================
- 电竞大脑 Patch Meta AI 2.15.7 —— BP 教练、AI 战队、梯队、版本平衡补丁（英雄 + 4+6 装备 + 塔和龙）
+ 电竞大脑 Patch Meta AI 2.16.0 —— BP 教练、AI 战队、梯队、版本平衡补丁（英雄 + 4+6 装备 + 塔和龙）
  团战经理 2 / Teamfight Manager 2（游戏 0.6 及以上，Windows）
 ======================================================================
 
@@ -12,6 +12,16 @@
 英雄联盟英雄（league Mod 的英雄）另有内置的英雄联盟经验：官方位置、阵容属性
 （前排/开团/保护/消耗/突进/后期/控制）、职业赛场梯队、知名的配合和克制，
 存档比赛少的时候也能给出靠谱的建议，比赛多了由你存档的数据修正。
+
+2.16.0：适配游戏 0.8.0。
+· 赛季大补丁（balance_season，默认开）：新赛季的第一个游戏版本，调整的英雄翻倍、幅度更大，并按职业定赛季方向——
+  整体最强的那一类一起削弱 10%、最弱的一类一起加强 10%（都在正常范围里就不动）。公告标题是「电竞大脑赛季大补丁」。
+· 平衡补丁只调这个存档实际能选的英雄（按最近的 BP 可选名单）：开了 LoL-only 这类只留部分英雄的 Mod，
+  被拿出选人池的英雄不会再被加强、削弱，也不会出现在公告里。
+· 4+6 自动认版本：游戏 0.8.0 上要启用 4+6 的 0.8.0 版两个包（官方版在 0.8.0 上不生效）；4+6 没生效时不出装备补丁。
+· 比赛里的实时胜率不再乱跳，并且默认关了（要看就在设置里写 live_win_chance=on）；读档后不再连着卡十几秒；
+  赛后的 MVP 高光回放时不做事。
+· 0.8.0 的「记者」身份（没有自己的战队）也能用：模型、AI 选人、实时胜率照常，平衡补丁照常生效但不写公告。
 
 2.15.7：过日时偶尔整个游戏停 5～12 秒的问题修好了：平衡账本、AI 战术记录、实时胜率记录和版本分析表改在后台写，
 比赛和主界面不再等硬盘。存档关闭和退出游戏前会先写完，内容不会少。
@@ -42,7 +52,7 @@
 2.15.0：比赛中的实时胜率曲线（像转播里那样）。比赛时间下面多了一块面板：两边的胜率、一条蓝红比例条、从开局到
 现在的胜率曲线；大起落时标题写原因，比如「蓝方拿下大龙 +18%」。胜率按 BP 完的阵容加上此刻的经济、人头、塔、
 等级、小龙、大龙增益、活着几个人算，模型从你存档里每天模拟的比赛自己学（每场记在 Mod 文件夹的 winprob.jsonl，
-攒到 40 场以后开始按自己的数据拟合，之前用一组默认值）。设置 live_win_chance（默认开）。
+攒到 40 场以后开始按自己的数据拟合，之前用一组默认值）。设置 live_win_chance（2.16.0 起默认关，要看就改成 on）。
 
 2.14.5：选人格下面的标签跟着格子里的英雄走了。游戏把每个格子固定给一名选手（上单到辅助），英雄会在格子之间挪
 （AI 队选完被排分路、你在换位阶段换），以前标签按选人顺序对格子，挪过以后就写成了别的英雄。现在排好分路以后，
@@ -277,6 +287,7 @@ AI 智能BP 都按补全后的阵容禁人。diag.log 里托管每次禁人写�
   objective_max=100      累计最多加多少（百分比，0～300；最多减到 -50%）
   balance_theme_every=3  每隔几个游戏版本出一次主题版本（热修复不算；0 = 不出；见详解第七⅞条）
   balance_theme_step=8   主题版本那一类英雄加强多少（强度百分比，1～30）
+  balance_season=on      赛季大补丁（2.16.0）：新赛季第一个版本调得更多、更大，按职业定赛季方向；off = 不出
 
   [model]
   lol_prior=auto     英雄联盟经验的分量：auto = 存档比赛够多后（约 150 场大会比赛）
@@ -293,7 +304,7 @@ AI 智能BP 都按补全后的阵容禁人。diag.log 里托管每次禁人写�
   panel_opacity=60   两个面板背景的不透明度（0～100）；面板在屏幕最下面一条的两角，不挡选人位，
                      那一边选满五个后背景再降到三分之一
   lane_tags=on       双方已选英雄脚下的位置和胜率（没有位置锁时，你这一场对手的分路由电竞大脑来排；嚎哭深渊生涯里不画）
-  live_win_chance=on 比赛画面上比赛时间下面的实时胜率条和曲线（2.15.0）；off = 不显示，也不再记录比赛
+  live_win_chance=off 比赛画面上比赛时间下面的实时胜率条和曲线（2.15.0；2.16.0 起默认关）；off = 不显示，也不再记录比赛
   meta_page=on       "版本分析"页（经典界面左侧菜单 / 新界面标题栏）
 
 其余设置的说明写在 settings.ini 里每一项的上面。
@@ -466,6 +477,7 @@ AI 智能BP 都按补全后的阵容禁人。diag.log 里托管每次禁人写�
   objective_max=100        累计最多加多少（0～300；最多减到 -50%）
   balance_theme_every=3    每隔几个游戏版本出一次主题版本（0 = 不出；热修复不算）
   balance_theme_step=8     主题版本那一类英雄加强多少（1～30）
+  balance_season=on        赛季大补丁（新赛季第一个版本：英雄翻倍、幅度 1.5 倍、按职业定方向）
   填超出范围的数会按边界算（比如 balance_count=70 按 60 算）。
   2.10.0 改了默认值（balance_count 10 → 30，balance_max 10 → 20）。settings.ini 里已经写了数的
   照你写的算，升级不会改你的文件；想用新默认值就把那两行删掉或改成 30 / 20。
@@ -542,6 +554,13 @@ advises (coach=on; off by default since 2.15.3), Hell Draft AI or not; with Hell
 bans and the lookahead follow how it drafts. Champions start from their stats
 (stats=auto) and win chances are calibrated on held-out matches.
 
+2.16.0 for game 0.8.0: a season patch on a new season's first game patch (balance_season): more champions, bigger
+steps, and the class that wins most as a whole nerfed 10%, the one that wins least buffed 10%. Balance patches
+only touch champions the save can pick (recent ban/pick lists), so champions a mod like LoL-only hides are left
+alone. The 4+6 version in use is found by itself (on 0.8.0 enable its 0.8.0 pair). The live win chance no longer
+jumps and is off by default (live_win_chance=on to show it), loading no longer stutters, and saves without a
+team (0.8.0's reporter) work too.
+
 2.15.7: the day advance no longer stalls for 5-12 s now and then: the balance book, the AI tactics record, the live
 win chance's match rows and the meta table are written on a background thread, so the matches and the main screen
 never wait for the disk. Closing a save and quitting the game wait for it, so nothing is lost.
@@ -567,7 +586,7 @@ pick what the panel advises. AI BP (ai_bp) and ban_pick were off by default alre
 curve so far, with the reason of a big swing ("Baron +18%"). It reads the draft's win
 chance and the situation (gold, kills, towers, levels, drakes, Baron buff, champions
 alive) and learns from the matches the game simulates (winprob.jsonl in the mod folder;
-starting values until 40 matches). live_win_chance (on).
+starting values until 40 matches). live_win_chance (off since 2.16.0).
 
 2.14.5: once the teams are seated (an AI team after its picks, yours in the swap phase)
 the tag under each pick follows the champion in that player's slot: its lane and its win

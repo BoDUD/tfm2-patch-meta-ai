@@ -247,7 +247,7 @@ impl Default for Config {
             draft_overlay: true,
             grid_values: true,
             lane_tags: true,
-            live_win_chance: true,
+            live_win_chance: false,
             panel_opacity: 60.0,
             meta_page: true,
             report: true,
@@ -1029,8 +1029,9 @@ unranked=keep
 ; lane_tags     : under each pick (both teams), its lane and its win rate there / 双方每个已选英雄下面的位置和它在这一路的胜率
 ;                 with no position lock seating your opponent, this mod seats it (else its tags could not follow its champions)
 ;                 没有位置锁给你的对手排分路时，由电竞大脑来排（游戏自己排的话读不出谁坐哪，标签只能收起来）
-; live_win_chance : in a match, a win-chance bar and curve under the clock (off: matches are not recorded for it either)
-;                 比赛画面上比赛时间下面的实时胜率条和曲线；关掉时也不再记录比赛
+; live_win_chance : in a match, a win-chance bar and curve under the clock (off: matches are not recorded for it either;
+;                 off by default since 2.16.0)
+;                 比赛画面上比赛时间下面的实时胜率条和曲线；关掉时也不再记录比赛（2.16.0 起默认关）
 ; panel_opacity : how opaque the two panels' background is, 0-100 (percent); once both teams
 ;                 the panel sits on a pick column's fifth pick: once that pick is in (left panel:
 ;                 blue's, right panel: red's) it drops to a third, so the pick shows through
@@ -1042,7 +1043,7 @@ unranked=keep
 draft_overlay=on
 grid_values=on
 lane_tags=on
-live_win_chance=on
+live_win_chance=off
 panel_opacity=60
 meta_page=on
 
