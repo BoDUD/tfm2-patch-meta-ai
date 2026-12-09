@@ -355,6 +355,7 @@ fn next_round_on_a_save() {
         objectives: None,
         theme_every: 0,
         theme_step: 0,
+        season: false,
     };
     eprintln!("{} games, newest patch {current}, {} rounds in the book (newest {last}); the next round as {next}", games.len(), rounds.len());
     let due = Due::Patch(next.clone());

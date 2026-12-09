@@ -2285,6 +2285,7 @@ fn sync_balance(st: &mut State, game: &mut impl Game, cfg: &Config, team: usize,
         }),
         theme_every: cfg.balance_theme_every,
         theme_step: cfg.balance_theme_step,
+        season: cfg.balance_season,
     };
     let categories = champion_categories(st);
     let skip = skip_lists(st, cfg);

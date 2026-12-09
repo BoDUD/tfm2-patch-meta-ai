@@ -175,6 +175,8 @@ pub struct Rules {
     /// 主题版本（2.14.0，`balance_theme_every` / `balance_theme_step`）：每几个游戏版本一次（0 = 不出），一类加强多少
     pub theme_every: u32,
     pub theme_step: i32,
+    /// 赛季大补丁（2.16.0，`balance_season`，[`season_patch`]）
+    pub season: bool,
 }
 
 /// One champion's change in a round.
@@ -198,6 +200,9 @@ pub struct Change {
     /// 主题版本里这一类一起加强的（2.14.0，`crate::theme`）：英雄职业
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<u8>,
+    /// 赛季大补丁里按职业整体调的那一类（2.16.0，[`apply_season`]；加强还是削弱看 `step`）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub season: Option<u8>,
 }
 
 /// Why a champion's or an item's power was taken off at once (2.11.0, [`make_reset`]).
@@ -286,6 +291,11 @@ pub struct Round {
     /// 主题版本（2.14.0）：这一轮一起加强的英雄职业
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<u8>,
+    /// 赛季大补丁（2.16.0）和这一版按职业整体调的：（职业，步子，这一类当时的胜率）
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub season: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub season_classes: Vec<(u8, i32, f32)>,
 }
 
 /// The strength in the middle of the field (2.9.0): the median of the champions' strengths, each counted once for
@@ -401,7 +411,7 @@ fn qualified(candidates: &[Candidate<'_>], before: &BTreeMap<String, i32>, rules
             let total = (was + want).clamp(-CAP, CAP);
             let step = total - was;
             (step != 0).then(|| {
-                (gap.abs(), Change { champion: c.name.to_string(), win: c.win, evidence: c.evidence, step, total, unpicked: false, reset: None, theme: None })
+                (gap.abs(), Change { champion: c.name.to_string(), win: c.win, evidence: c.evidence, step, total, unpicked: false, reset: None, theme: None, season: None })
             })
         })
         .collect();
@@ -433,7 +443,7 @@ pub fn unpicked(candidates: &[Candidate<'_>], before: &BTreeMap<String, i32>, ru
         .take(rules.unpicked)
         .map(|(c, was)| {
             let total = (was + step).min(UNPICKED_CAP);
-            Change { champion: c.name.to_string(), win: c.win, evidence: c.evidence, step: total - was, total, unpicked: true, reset: None, theme: None }
+            Change { champion: c.name.to_string(), win: c.win, evidence: c.evidence, step: total - was, total, unpicked: true, reset: None, theme: None, season: None }
         })
         .collect();
     (out, n)
@@ -678,7 +688,7 @@ pub fn make_round_with(
     let mut skipped: Vec<(&String, &i32)> = before.iter().filter(|(c, p)| **p != 0 && skip.champions.contains(*c)).collect();
     skipped.sort();
     for (c, was) in skipped {
-        changes.push(Change { champion: c.clone(), win: 0.0, evidence: 0.0, step: -was, total: 0, unpicked: false, reset: Some(Reset::Skip), theme: None });
+        changes.push(Change { champion: c.clone(), win: 0.0, evidence: 0.0, step: -was, total: 0, unpicked: false, reset: Some(Reset::Skip), theme: None, season: None });
     }
     let mut power = before;
     for c in &changes {
@@ -723,6 +733,8 @@ pub fn make_round_with(
         objective_power: last.map(|r| r.objective_power.clone()).unwrap_or_default(),
         objective_summary: String::new(),
         theme: None,
+        season: false,
+        season_classes: Vec::new(),
     }
 }
 
@@ -747,7 +759,7 @@ pub fn make_reset(
             continue;
         }
         power.remove(champion);
-        changes.push(Change { champion: champion.clone(), win: 0.0, evidence: 0.0, step: -was, total: 0, unpicked: false, reset: Some(*why), theme: None });
+        changes.push(Change { champion: champion.clone(), win: 0.0, evidence: 0.0, step: -was, total: 0, unpicked: false, reset: Some(*why), theme: None, season: None });
     }
     let mut item_power = last.item_power.clone();
     let mut item_changes = Vec::new();
@@ -792,6 +804,8 @@ pub fn make_reset(
         objective_power,
         objective_summary: String::new(),
         theme: None,
+        season: false,
+        season_classes: Vec::new(),
     })
 }
 
@@ -1047,6 +1061,9 @@ pub fn reason(c: &Change, flavor: &Flavor) -> String {
             Reset::Skip => "pma_skip",
         }
         .to_string();
+    }
+    if let Some(category) = c.season {
+        return format!("pma_season_{}_{category}", if c.step >= 0 { "up" } else { "down" });
     }
     if let Some(category) = c.theme {
         return format!("pma_theme_{category}");
@@ -1453,8 +1470,37 @@ fn plain(chinese: bool, buffed: bool, champion: &str, athlete: Option<&str>) -> 
 pub fn news(round: &Round, label: &dyn Fn(&str) -> String) -> (String, String) {
     let chinese = round.changes.iter().any(|c| label(&c.champion).chars().any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch)));
     let name = if round.label.is_empty() { round.version.as_str() } else { round.label.as_str() };
-    let title = if chinese { format!("电竞大脑平衡补丁 {name}") } else { format!("Patch Meta AI balance patch {name}") };
+    let title = match (round.season, chinese) {
+        (true, true) => format!("电竞大脑赛季大补丁 {name}"),
+        (true, false) => format!("Patch Meta AI season patch {name}"),
+        (false, true) => format!("电竞大脑平衡补丁 {name}"),
+        (false, false) => format!("Patch Meta AI balance patch {name}"),
+    };
     let mut lines = Vec::new();
+    if round.season {
+        lines.push(if chinese {
+            format!("新赛季到来，这一版是赛季大补丁：调整的英雄和幅度都比平时大，这一轮动了 {} 位英雄。", round.changes.len())
+        } else {
+            format!("A new season: this is the season patch - more champions and bigger steps than usual, {} champions this time.", round.changes.len())
+        });
+        for (category, step, rate) in &round.season_classes {
+            lines.push(if chinese {
+                format!(
+                    "赛季方向：{}整体{} {}%（这一类近期胜率 {rate:.1}%）。",
+                    crate::theme::name(*category, true),
+                    if *step > 0 { "加强" } else { "削弱" },
+                    step.abs()
+                )
+            } else {
+                format!(
+                    "This season's direction: {} as a whole {} {}% (their recent win rate {rate:.1}%).",
+                    crate::theme::name(*category, false),
+                    if *step > 0 { "buffed" } else { "nerfed" },
+                    step.abs()
+                )
+            });
+        }
+    }
     if let Some(category) = round.theme {
         let step = round.changes.iter().find(|c| c.theme.is_some()).map_or(0, |c| c.step);
         lines.push(if chinese {
@@ -1815,6 +1861,9 @@ pub fn make(meta: &Meta, rules: Rules, due: &Due, today: Option<(i32, u32, u32)>
         diag::log_once("items-no-inputs", "[items] item_balance is on but the 4+6 builds or catalog are not read (yet): this round changes no item");
     }
     let st = store();
+    // 赛季大补丁（2.16.0）：新赛季第一个正式版本，调整的英雄和幅度都放大，再按职业定这个赛季的方向
+    let season = rules.season && season_patch(&st.rounds, due);
+    let rules = if season { season_rules(rules) } else { rules };
     let mut round = make_round_with(meta, &st.rounds, rules, due, today, items.as_ref(), skip);
     round.id = round.id.max(st.done + 1);
     // 塔和龙（2.13.0）：拿账本里每场看到的判断
@@ -1831,8 +1880,110 @@ pub fn make(meta: &Meta, rules: Rules, due: &Due, today: Option<(i32, u32, u32)>
         round.objectives = changes;
         round.objective_summary = format!("{said} ({} matches watched)", watched.len());
     }
-    apply_theme(&mut round, &st.rounds, rules, categories, meta, skip);
+    if season {
+        apply_season(&mut round, categories, meta, skip);
+    } else {
+        apply_theme(&mut round, &st.rounds, rules, categories, meta, skip);
+    }
     round
+}
+
+/// 赛季方向：整体胜率在这个范围外的职业才动（百分比）
+pub const SEASON_BAND: (f32, f32) = (49.0, 51.0);
+/// 赛季方向那一类整体调多少（强度百分比）
+pub const SEASON_STEP: i32 = 10;
+
+/// 版本号的赛季（`2027.4.1` 的 `2027`）
+pub fn season_of(version: &str) -> &str {
+    version.split('.').next().unwrap_or(version)
+}
+
+/// 这一轮是不是赛季大补丁（2.16.0，用户：「可以学LOl官方加入赛季大补丁吧」）：游戏的正式版本，它的赛季（版本号的年份）和上一个
+/// 正式版本的不一样。开档第一轮、热修复不算
+pub fn season_patch(rounds: &[Round], due: &Due) -> bool {
+    let Due::Patch(version) = due else { return false };
+    rounds.iter().rev().find(|r| r.merged && !r.reset).is_some_and(|prev| season_of(&prev.version) != season_of(version))
+}
+
+/// 赛季大补丁的规则：调整的英雄（最多 60 个）、冷门加强、装备都翻倍，单次幅度上限 1.5 倍
+pub fn season_rules(rules: Rules) -> Rules {
+    Rules {
+        count: (rules.count * 2).min(60),
+        max_step: (rules.max_step * 3 / 2).min(CAP),
+        unpicked: rules.unpicked * 2,
+        item_count: rules.item_count * 2,
+        ..rules
+    }
+}
+
+/// 赛季方向（像英雄联盟季前赛那样定这个赛季的风向）：池子里场次够的英雄按职业算整体胜率，最强、又高过 [`SEASON_BAND`] 的那
+/// 一类整体削弱 [`SEASON_STEP`]%，最弱、又低过它的那一类整体加强，叠在这一轮各自的调整上（累计不过 [`CAP`]）。都在范围里就不动
+fn apply_season(round: &mut Round, categories: &HashMap<String, u8>, meta: &Meta, skip: &Skip) {
+    let centre = field_centre(meta);
+    let in_pool = |name: &str| !skip.champions.contains(name) && skip.pool.as_ref().is_none_or(|p| p.contains(name));
+    let mut by_class: BTreeMap<u8, (f32, f32, usize)> = BTreeMap::new();
+    for c in meta.champions.iter().filter(|c| in_pool(&c.name) && c.evidence >= MIN_EVIDENCE) {
+        let Some(category) = categories.get(&c.name) else { continue };
+        let e = by_class.entry(*category).or_default();
+        e.0 += field_win(c, centre) * c.evidence;
+        e.1 += c.evidence;
+        e.2 += 1;
+    }
+    let rates: Vec<(u8, f32)> =
+        by_class.iter().filter(|(_, (_, w, n))| *n >= crate::theme::MIN_CHAMPIONS && *w > 0.0).map(|(c, (s, w, _))| (*c, s / w)).collect();
+    let mut picks: Vec<(u8, i32, f32)> = Vec::new();
+    if let Some((category, rate)) = rates.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1)).filter(|(_, r)| *r > SEASON_BAND.1) {
+        picks.push((category, -SEASON_STEP, rate));
+    }
+    if let Some((category, rate)) = rates.iter().copied().min_by(|a, b| a.1.total_cmp(&b.1)).filter(|(c, r)| *r < SEASON_BAND.0 && picks.iter().all(|p| p.0 != *c)) {
+        picks.push((category, SEASON_STEP, rate));
+    }
+    let mut moved = 0;
+    for (category, step, _) in &picks {
+        for c in meta.champions.iter().filter(|c| in_pool(&c.name) && categories.get(&c.name) == Some(category)) {
+            let now = round.power.get(&c.name).copied().unwrap_or(0);
+            let total = (now + step).clamp(-CAP, CAP);
+            if total == now {
+                continue;
+            }
+            moved += 1;
+            match round.changes.iter_mut().find(|x| x.champion == c.name) {
+                Some(x) => {
+                    x.step += total - now;
+                    x.total = total;
+                    x.season = Some(*category);
+                }
+                None => round.changes.push(Change {
+                    champion: c.name.clone(),
+                    win: field_win(c, centre),
+                    evidence: c.evidence,
+                    step: total - now,
+                    total,
+                    unpicked: false,
+                    reset: None,
+                    theme: None,
+                    season: Some(*category),
+                }),
+            }
+            if total == 0 {
+                round.power.remove(&c.name);
+            } else {
+                round.power.insert(c.name.clone(), total);
+            }
+        }
+    }
+    // 各自的调整和赛季方向抵消掉的，这一轮就不算改了
+    round.changes.retain(|x| x.step != 0 || x.reset.is_some());
+    round.season = true;
+    round.summary.push_str(&format!(
+        "; season patch (a new season: twice the champions, 1.5 times the step){}",
+        if picks.is_empty() {
+            ", no class outside 49-51%".to_string()
+        } else {
+            picks.iter().map(|(c, s, r)| format!(", class {c} {s:+}% ({r:.1}%)")).collect::<String>() + &format!(", {moved} champions moved by it")
+        }
+    ));
+    round.season_classes = picks;
 }
 
 /// 主题版本（2.14.0，`crate::theme`）：该出主题的游戏版本里，挑出来的那一类英雄全部加强 `theme_step`%。这一轮按胜率
@@ -1879,6 +2030,7 @@ fn apply_theme(round: &mut Round, rounds: &[Round], rules: Rules, categories: &H
                 unpicked: false,
                 reset: None,
                 theme: Some(category),
+                season: None,
             });
         }
     }
@@ -2380,6 +2532,7 @@ mod tests {
         objectives: None,
         theme_every: 0,
         theme_step: 0,
+        season: false,
     };
 
     fn cand(name: &str, win: f32, evidence: f32) -> Candidate<'_> {
@@ -2568,7 +2721,7 @@ mod tests {
 
     #[test]
     fn the_reason_is_the_games_own_words_then_the_win_rate() {
-        let c = |win: f32, step: i32, total: i32| Change { champion: "x".into(), win, evidence: 50.0, step, total, unpicked: false, reset: None, theme: None };
+        let c = |win: f32, step: i32, total: i32| Change { champion: "x".into(), win, evidence: 50.0, step, total, unpicked: false, reset: None, theme: None, season: None };
         let f = |kind: Kind, seed: u64| Flavor { kind, seed, ..Flavor::default() };
         // 削弱：输出、坦度、回复、后期；加强反过来；种子挑第几句
         assert_eq!(reason(&c(73.3, -10, -10), &f(Kind::Damage, 0)), "too_much_damage_1,pma_wr_74");
@@ -2632,6 +2785,7 @@ mod tests {
             unpicked,
             reset: None,
             theme: None,
+            season: None,
         };
         let round = |id: u32, changes: Vec<Change>| Round { id, changes, ..Round::default() };
         let rounds = vec![round(3, vec![change("a", -5, false), change("b", 5, true)]), round(4, vec![change("c", 5, false)])];
@@ -2655,9 +2809,9 @@ mod tests {
             merged: true,
             date: Some((2027, 10, 1)),
             changes: vec![
-                Change { champion: "tft_maddie".into(), win: 73.3, evidence: 221.0, step: -10, total: -10, unpicked: false, reset: None, theme: None },
-                Change { champion: "league_warwick".into(), win: 60.0, evidence: 90.0, step: -10, total: -20, unpicked: false, reset: None, theme: None },
-                Change { champion: "league_kaisa".into(), win: 35.9, evidence: 80.0, step: 10, total: 10, unpicked: false, reset: None, theme: None },
+                Change { champion: "tft_maddie".into(), win: 73.3, evidence: 221.0, step: -10, total: -10, unpicked: false, reset: None, theme: None, season: None },
+                Change { champion: "league_warwick".into(), win: 60.0, evidence: 90.0, step: -10, total: -20, unpicked: false, reset: None, theme: None, season: None },
+                Change { champion: "league_kaisa".into(), win: 35.9, evidence: 80.0, step: 10, total: 10, unpicked: false, reset: None, theme: None, season: None },
             ],
             ..Round::default()
         };
@@ -2729,7 +2883,7 @@ mod tests {
             id: 2,
             version: "1.2".into(),
             power: power2.clone(),
-            changes: vec![Change { champion: "maddie".into(), win: 70.0, evidence: 99.0, step: -10, total: -20, unpicked: false, reset: None, theme: None }],
+            changes: vec![Change { champion: "maddie".into(), win: 70.0, evidence: 99.0, step: -10, total: -20, unpicked: false, reset: None, theme: None, season: None }],
             ..Round::default()
         });
         assert_eq!(view().map(|v| v.steps.get("maddie").copied()), Some(Some(-10)));
@@ -2848,7 +3002,7 @@ mod tests {
             version: version.into(),
             changes: changes
                 .into_iter()
-                .map(|(c, s)| Change { champion: c.into(), win: 50.0, evidence: 50.0, step: s, total: s, unpicked: false, reset: None, theme: None })
+                .map(|(c, s)| Change { champion: c.into(), win: 50.0, evidence: 50.0, step: s, total: s, unpicked: false, reset: None, theme: None, season: None })
                 .collect(),
             ..Round::default()
         };
@@ -2866,8 +3020,8 @@ mod tests {
             version: "2027.4.1".into(),
             label: "2027.4.1b".into(),
             changes: vec![
-                Change { champion: "tft_maddie".into(), win: 73.3, evidence: 221.0, step: -10, total: -10, unpicked: false, reset: None, theme: None },
-                Change { champion: "weak".into(), win: 44.0, evidence: 80.0, step: 6, total: 6, unpicked: false, reset: None, theme: None },
+                Change { champion: "tft_maddie".into(), win: 73.3, evidence: 221.0, step: -10, total: -10, unpicked: false, reset: None, theme: None, season: None },
+                Change { champion: "weak".into(), win: 44.0, evidence: 80.0, step: 6, total: 6, unpicked: false, reset: None, theme: None, season: None },
             ],
             ..Round::default()
         };
@@ -3077,6 +3231,45 @@ mod tests {
     }
 
     #[test]
+    fn a_new_season_s_first_patch_is_the_season_patch() {
+        let r = |version: &str, merged: bool| Round { version: version.into(), merged, ..Round::default() };
+        let book = vec![r("2026.3.0", true), r("2026.3.0b", false)];
+        assert!(season_patch(&book, &Due::Patch("2027.0.0".into())), "a new year");
+        assert!(!season_patch(&book, &Due::Patch("2026.4.0".into())), "same season");
+        assert!(!season_patch(&book, &Due::Late("2027.0.0".into())), "not a hotfix");
+        assert!(!season_patch(&[], &Due::Patch("2027.0.0".into())), "not a save's first round");
+        assert_eq!(season_of("2027.4.1b"), "2027");
+        let wider = season_rules(RULES);
+        assert_eq!((wider.count, wider.max_step), (20, 15));
+    }
+
+    #[test]
+    fn the_season_patch_moves_the_strongest_and_the_weakest_class() {
+        // 两类各三个英雄，场次够：0 类赢太多，1 类输太多
+        let mut m = meta();
+        m.champions.clear();
+        let mut categories = HashMap::new();
+        for (i, (cat, win)) in [(0u8, 58.0f32), (0, 57.0), (0, 56.0), (1, 42.0), (1, 43.0), (1, 44.0), (2, 50.0), (2, 50.0), (2, 50.0)].iter().enumerate() {
+            let name = format!("c{i}");
+            m.champions.push(champ(&name, *win, 200.0));
+            categories.insert(name, *cat);
+        }
+        let mut round = make_round_with(&m, &[], RULES, &Due::Patch("2027.0.0".into()), None, None, &Skip::default());
+        apply_season(&mut round, &categories, &m, &Skip::default());
+        assert!(round.season);
+        let classes: Vec<(u8, i32)> = round.season_classes.iter().map(|(c, s, _)| (*c, *s)).collect();
+        assert_eq!(classes, [(0, -SEASON_STEP), (1, SEASON_STEP)]);
+        for c in &round.changes {
+            let cat = categories[&c.champion];
+            assert!(cat != 2, "the middle class is left to its own win rates: {c:?}");
+            assert_eq!(c.season, Some(cat));
+        }
+        let (title, _) = news(&round, &|n: &str| format!("英雄{n}"));
+        assert!(title.starts_with("电竞大脑赛季大补丁"), "{title}");
+        assert_eq!(reason(&round.changes[0], &Flavor::default()), format!("pma_season_down_0"));
+    }
+
+    #[test]
     fn champions_out_of_the_save_s_pool_are_left_alone() {
         // 两个英雄都赢太多、场次够；池子里只有一个（另一个被 LoL-only 这类 Mod 拿出了选人池）
         let mut m = meta();
@@ -3160,7 +3353,7 @@ mod tests {
             version: "2027.4.1".into(),
             merged: false,
             matches: 586,
-            changes: vec![Change { champion: "maddie".into(), win: 70.0, evidence: 150.0, step: -10, total: -10, unpicked: false, reset: None, theme: None }],
+            changes: vec![Change { champion: "maddie".into(), win: 70.0, evidence: 150.0, step: -10, total: -10, unpicked: false, reset: None, theme: None, season: None }],
             ..Round::default()
         };
         let got = model_rounds_of(&[round]);
