@@ -504,8 +504,10 @@ struct ChampionRead {
     /// What the game's answers took: about the list, about the champions.
     list_time: Duration,
     data_time: Duration,
-    /// 同一帧里第一问之后的那一问花了多少（2.16.0；None：还没量过）
+    /// 同一帧里第一问之后的那一问第一次量到花了多少（2.16.0，只为写日志；None：还没量过）
     next_cost: Option<Duration>,
+    /// 连着几帧第一问之后的那一问也贵（到 [`DEAR_FRAMES`] 就一帧只问一个）
+    dear_frames: u8,
 }
 
 impl ChampionRead {
@@ -524,6 +526,7 @@ impl ChampionRead {
             list_time,
             data_time: Duration::ZERO,
             next_cost: None,
+            dear_frames: 0,
         }
     }
 
@@ -544,6 +547,8 @@ const NO_TEAM_WAIT: Duration = Duration::from_secs(10);
 const CHAMPION_BUDGET: Duration = Duration::from_millis(8);
 /// 名单问题在同一帧里接着问算便宜的上限（2.16.0）
 const CHEAP_QUESTION: Duration = Duration::from_millis(2);
+/// 连着这么多帧第一问之后的那一问也贵，才一帧只问一个：偶尔被系统卡一下量出来的贵不算，不然整份名单又退回一帧一个、连卡十几秒
+const DEAR_FRAMES: u8 = 2;
 /// How long the champions wait for the save's team name (it comes a moment after the team, and the state starts
 /// over with it).
 const NAME_WAIT: Duration = Duration::from_secs(5);
@@ -635,8 +640,10 @@ fn read_champions(st: &mut State, game: &mut impl Game, team: usize) -> bool {
     let frame = Instant::now();
     // the game's own list: a question about the list is the slow one. 2.16.0：游戏 0.8.0 上一帧里第一问要 40 ms 左右，
     // 同一帧接着问几乎不花时间（日志：数一次 39 ms，再问两个名字只多 1 ms），以前一帧只问一个，356 个名字连卡了 19 秒。
-    // 现在第一问之后，后面的问题便宜就在同一帧里接着问（第一问之外最多 [`CHAMPION_BUDGET`]）；后面的也贵就退回一帧一个
+    // 现在第一问之后，后面的问题便宜就在同一帧里接着问（第一问之外最多 [`CHAMPION_BUDGET`]）；后面的也贵，这一帧就停，连着
+    // [`DEAR_FRAMES`] 帧都这样才一帧只问一个
     if let (Some(at), Some(count)) = (read.listing, read.count) {
+        let one_a_frame = read.dear_frames >= DEAR_FRAMES;
         let mut first: Option<Duration> = None;
         let mut at = at;
         while at < count {
@@ -648,21 +655,33 @@ fn read_champions(st: &mut State, game: &mut impl Game, team: usize) -> bool {
             read.list_time += took;
             at += 1;
             match first {
-                None => first = Some(took),
+                None => {
+                    first = Some(took);
+                    if one_a_frame {
+                        break;
+                    }
+                }
                 Some(f) => {
+                    let dear = took > CHEAP_QUESTION;
                     if read.next_cost.is_none() {
                         read.next_cost = Some(took);
                         diag::log(&format!(
                             "[probe] champion list: a frame's first question took {:.1} ms, the next one {:.1} ms{}",
                             millis(f),
                             millis(took),
-                            if took > CHEAP_QUESTION { " - one name a frame" } else { " - the names are read on in the same frame" }
+                            if dear {
+                                " - dear too: this frame stops (one name a frame if so again next frame)"
+                            } else {
+                                " - the names are read on in the same frame"
+                            }
                         ));
                     }
+                    if dear {
+                        read.dear_frames = read.dear_frames.saturating_add(1);
+                        break;
+                    }
+                    read.dear_frames = 0;
                 }
-            }
-            if read.next_cost.is_some_and(|c| c > CHEAP_QUESTION) && first.is_some() {
-                break;
             }
             if frame.elapsed().saturating_sub(first.unwrap_or_default()) >= CHAMPION_BUDGET {
                 break;
@@ -3277,17 +3296,30 @@ mod tests {
             }
             frames
         };
-        // 名单问题每问都贵（2.16.0）：一帧第一问之后再问一个，也贵，就一帧一个
+        // 名单问题每问都贵（2.16.0）：一帧第一问之后再问一个，也贵，这一帧就停；连着两帧这样，以后一帧一个
         let (mut g, mut st) = (game(&[]), session("Slow FC"));
         g.name_delay = Duration::from_millis(3);
         assert!(read_champions(&mut st, &mut g, 4), "the model waits for the names");
         assert_eq!(g.names_asked, 2, "a frame's first question and the one that showed the next is dear too");
-        assert_eq!(1 + all(&mut st, &mut g), 9, "then one a frame");
+        assert!(read_champions(&mut st, &mut g, 4));
+        assert_eq!(g.names_asked, 4, "once could be the system's hiccup: a second frame tries again");
+        assert!(read_champions(&mut st, &mut g, 4));
+        assert_eq!(g.names_asked, 5, "dear in two frames running: one a frame");
+        let frames = 3 + all(&mut st, &mut g);
+        assert!((8..=10).contains(&frames), "then one a frame: {frames}");
+        assert_eq!((g.names_asked, st.champions.len()), (10, 10));
+        // 偶尔一帧第二问量出来贵（系统卡了一下）：下一帧照样接着问，不退回一帧一个
+        let (mut g, mut st) = (game(&[]), session("Hiccup FC"));
+        g.name_delay = Duration::from_millis(3);
+        read_champions(&mut st, &mut g, 4);
+        g.name_delay = Duration::ZERO;
+        assert!(all(&mut st, &mut g) <= 3, "read on in the frames after");
         assert_eq!((g.names_asked, st.champions.len()), (10, 10));
         // a save's first session: the game says how many, then its names - cheap after a frame's first, so read on in
         // the same frame (2.16.0; one a frame before), and their data too
         let (mut g, mut st) = (game(&[]), session("Mods FC"));
-        assert!(!read_champions(&mut st, &mut g, 4), "all of it in one frame");
+        // 一帧读完；机器很忙时系统可能卡一下，多一两帧也算
+        assert!(all(&mut st, &mut g) <= 3, "all of it in a frame");
         assert_eq!((g.names_asked, g.champions_asked), (10, 10));
         assert_eq!((st.champions.clone(), st.dirty), (g.champions.clone(), true));
         assert_eq!(st.damage.len(), 10);
@@ -3307,7 +3339,8 @@ mod tests {
             frames += 1;
             assert!(frames < 100);
         }
-        assert_eq!((frames, g.names_asked, st.champions.len(), st.dirty), (1, 11, 11, true), "then the game's own list");
+        assert!(frames <= 3, "in a frame while the questions are cheap: {frames}");
+        assert_eq!((g.names_asked, st.champions.len(), st.dirty), (11, 11, true), "then the game's own list");
         // the last one renamed (the count the same): the game's last name is not the kept one - its names again
         let (mut g, mut st) = (game(&["k2"]), session("Mods FC"));
         all(&mut st, &mut g);
