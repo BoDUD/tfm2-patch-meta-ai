@@ -75,6 +75,7 @@ fn init(host: &StableHost) -> StableMod {
     );
     diag::log(&header);
     host.log(LogLevel::Info, &header);
+    compat::set_game_version((game.major, game.minor, game.patch));
     compat::load();
     config::load_now();
 

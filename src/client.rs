@@ -38,6 +38,10 @@ pub trait Game: Source {
     fn champion_count(&mut self) -> Option<usize> {
         None
     }
+    /// 游戏这一次读档的英雄名单绑好了没有（0.8.0 起；None：游戏不回答）
+    fn champion_roster_ready(&mut self) -> Option<bool> {
+        None
+    }
     fn champion_name_at(&mut self, _index: usize) -> Option<String> {
         None
     }
@@ -192,6 +196,9 @@ impl Game for ClientGame<'_, '_> {
     }
     fn champion_name_at(&mut self, index: usize) -> Option<String> {
         crate::champions::name_at(self.ctx, index)
+    }
+    fn champion_roster_ready(&mut self) -> Option<bool> {
+        self.ctx.champion_roster_ready()
     }
     fn game_date(&mut self) -> Option<(i32, u32, u32)> {
         self.ctx.game_date()
@@ -494,6 +501,8 @@ struct ChampionRead {
     /// What the game's answers took: about the list, about the champions.
     list_time: Duration,
     data_time: Duration,
+    /// 同一帧里第一问之后的那一问花了多少（2.16.0；None：还没量过）
+    next_cost: Option<Duration>,
 }
 
 impl ChampionRead {
@@ -511,6 +520,7 @@ impl ChampionRead {
             numbers: HashMap::new(),
             list_time,
             data_time: Duration::ZERO,
+            next_cost: None,
         }
     }
 
@@ -523,6 +533,8 @@ impl ChampionRead {
 /// A frame's time for reading champions (one champion at least): they are read once, when a save opens, and the
 /// model waits for them.
 const CHAMPION_BUDGET: Duration = Duration::from_millis(8);
+/// 名单问题在同一帧里接着问算便宜的上限（2.16.0）
+const CHEAP_QUESTION: Duration = Duration::from_millis(2);
 /// How long the champions wait for the save's team name (it comes a moment after the team, and the state starts
 /// over with it).
 const NAME_WAIT: Duration = Duration::from_secs(5);
@@ -596,6 +608,12 @@ fn read_champions(st: &mut State, game: &mut impl Game, team: usize) -> bool {
             if !due(st.champions_retry_at, Instant::now()) {
                 return false;
             }
+            // 游戏 0.8.0 读档后要先把英雄名单绑好，绑好之前问名单又慢又可能不全（2.16.0）
+            if game.champion_roster_ready() == Some(false) {
+                diag::log_once("roster-wait", "[probe] champion list: the game's roster is not bound yet - asked again a second later");
+                st.champions_retry_at = Some(Instant::now() + Duration::from_secs(1));
+                return first;
+            }
             match start_champions(st, game) {
                 Some(read) => read,
                 None => {
@@ -606,16 +624,42 @@ fn read_champions(st: &mut State, game: &mut impl Game, team: usize) -> bool {
         }
     };
     let frame = Instant::now();
-    // the game's own list: one name a frame (a question about the list is the slow one)
+    // the game's own list: a question about the list is the slow one. 2.16.0：游戏 0.8.0 上一帧里第一问要 40 ms 左右，
+    // 同一帧接着问几乎不花时间（日志：数一次 39 ms，再问两个名字只多 1 ms），以前一帧只问一个，356 个名字连卡了 19 秒。
+    // 现在第一问之后，后面的问题便宜就在同一帧里接着问（第一问之外最多 [`CHAMPION_BUDGET`]）；后面的也贵就退回一帧一个
     if let (Some(at), Some(count)) = (read.listing, read.count) {
-        if at < count {
+        let mut first: Option<Duration> = None;
+        let mut at = at;
+        while at < count {
             let asked = Instant::now();
             if let Some(name) = game.champion_name_at(at) {
                 read.names.push(name);
             }
-            read.list_time += asked.elapsed();
-            read.listing = Some(at + 1);
+            let took = asked.elapsed();
+            read.list_time += took;
+            at += 1;
+            match first {
+                None => first = Some(took),
+                Some(f) => {
+                    if read.next_cost.is_none() {
+                        read.next_cost = Some(took);
+                        diag::log(&format!(
+                            "[probe] champion list: a frame's first question took {:.1} ms, the next one {:.1} ms{}",
+                            millis(f),
+                            millis(took),
+                            if took > CHEAP_QUESTION { " - one name a frame" } else { " - the names are read on in the same frame" }
+                        ));
+                    }
+                }
+            }
+            if read.next_cost.is_some_and(|c| c > CHEAP_QUESTION) && first.is_some() {
+                break;
+            }
+            if frame.elapsed().saturating_sub(first.unwrap_or_default()) >= CHAMPION_BUDGET {
+                break;
+            }
         }
+        read.listing = Some(at);
         if read.listing.is_some_and(|at| at >= count) {
             read.listing = None;
             if read.names.len() < count {
@@ -967,6 +1011,10 @@ fn run_steps(st: &mut State, game: &mut impl Game, cfg: &Arc<Config>, now: Insta
         sync_tiers(st, game, team, now, complete, &events);
     }
     steps.mark("tiers");
+    // BP 时游戏给过的可选英雄并进这个存档的账本（2.16.0，英雄池）
+    if let Some((names, drafts)) = shared::take_draft_pool() {
+        crate::balance::note_pool(names, drafts);
+    }
     sync_balance(st, game, cfg, team, now, &events);
     steps.mark("balance");
     sync_styles(st);
@@ -2326,7 +2374,7 @@ fn skip_lists(st: &mut State, cfg: &Config) -> crate::balance::Skip {
     };
     if let Some((p, n, skip)) = &st.balance.skip {
         if (*p, *n) == key {
-            return skip.clone();
+            return crate::balance::Skip { pool: crate::balance::pool(), ..skip.clone() };
         }
     }
     let mut skip = crate::balance::Skip::default();
@@ -2358,6 +2406,7 @@ fn skip_lists(st: &mut State, cfg: &Config) -> crate::balance::Skip {
     if !st.champions.is_empty() {
         st.balance.skip = Some((key.0, key.1, skip.clone()));
     }
+    skip.pool = crate::balance::pool();
     skip
 }
 
@@ -2609,6 +2658,8 @@ mod tests {
         book: (String, u32),
         balance_sent: Vec<String>,
         champion_delay: Duration,
+        /// 问一个名字要多久（2.16.0：游戏 0.8.0 上名单问题可能很贵）
+        name_delay: Duration,
         champions_asked: u32,
         /// The game answers about its champion list a question at a time (as the real one), and how many names it
         /// was asked for.
@@ -2737,6 +2788,9 @@ mod tests {
         }
         fn champion_name_at(&mut self, index: usize) -> Option<String> {
             self.names_asked += 1;
+            if !self.name_delay.is_zero() {
+                std::thread::sleep(self.name_delay);
+            }
             self.champions.get(index).filter(|_| !self.nameless).cloned()
         }
     }
@@ -3187,19 +3241,26 @@ mod tests {
             }
             frames
         };
-        // a save's first session: the game says how many, then its names one a frame
+        // 名单问题每问都贵（2.16.0）：一帧第一问之后再问一个，也贵，就一帧一个
+        let (mut g, mut st) = (game(&[]), session("Slow FC"));
+        g.name_delay = Duration::from_millis(3);
+        assert!(read_champions(&mut st, &mut g, 4), "the model waits for the names");
+        assert_eq!(g.names_asked, 2, "a frame's first question and the one that showed the next is dear too");
+        assert_eq!(1 + all(&mut st, &mut g), 9, "then one a frame");
+        assert_eq!((g.names_asked, st.champions.len()), (10, 10));
+        // a save's first session: the game says how many, then its names - cheap after a frame's first, so read on in
+        // the same frame (2.16.0; one a frame before), and their data too
         let (mut g, mut st) = (game(&[]), session("Mods FC"));
-        assert!(read_champions(&mut st, &mut g, 4));
-        assert_eq!((g.names_asked, g.champions_asked), (1, 1), "one name and its data a frame");
-        assert_eq!(1 + all(&mut st, &mut g), 10, "ten champions, ten frames");
-        assert_eq!((g.names_asked, st.champions.clone(), st.dirty), (10, g.champions.clone(), true));
+        assert!(!read_champions(&mut st, &mut g, 4), "all of it in one frame");
+        assert_eq!((g.names_asked, g.champions_asked), (10, 10));
+        assert_eq!((st.champions.clone(), st.dirty), (g.champions.clone(), true));
         assert_eq!(st.damage.len(), 10);
         // the next session: the kept list, no name asked, the data in one frame
         let (mut g, mut st) = (game(&[]), session("Mods FC"));
         assert_eq!(all(&mut st, &mut g), 1);
         assert_eq!((g.names_asked, g.champions_asked, st.champions.len()), (2, 10, 10), "its first and last name checked");
         // a mod added a champion (the game counts one more): the kept list for now - the model does not wait - and
-        // the game's names behind it, one a frame
+        // the game's names behind it (in one frame while the questions are cheap)
         let (mut g, mut st) = (game(&["k"]), session("Mods FC"));
         assert!(!read_champions(&mut st, &mut g, 4), "the kept list is in use after a frame");
         assert_eq!((st.champions.len(), st.dirty, g.names_asked), (10, true, 0));
@@ -3210,7 +3271,7 @@ mod tests {
             frames += 1;
             assert!(frames < 100);
         }
-        assert_eq!((frames, g.names_asked, st.champions.len(), st.dirty), (11, 11, 11, true), "then the game's own list");
+        assert_eq!((frames, g.names_asked, st.champions.len(), st.dirty), (1, 11, 11, true), "then the game's own list");
         // the last one renamed (the count the same): the game's last name is not the kept one - its names again
         let (mut g, mut st) = (game(&["k2"]), session("Mods FC"));
         all(&mut st, &mut g);
@@ -3244,7 +3305,7 @@ mod tests {
         // a game that counts its champions but gives no name one by one: its list all at once in the end, none kept
         let (mut g, mut st) = (game(&[]), session("Third FC"));
         g.nameless = true;
-        assert_eq!(all(&mut st, &mut g), 10);
+        assert_eq!(all(&mut st, &mut g), 1, "its ten questions cheap: in one frame (2.16.0)");
         assert_eq!(st.champions.len(), 10);
         assert_eq!(crate::champions::load(&file, &crate::cache::stem(4, "Third FC")), None);
         // the save's team name is not there yet (the state starts over when it comes): nothing asked

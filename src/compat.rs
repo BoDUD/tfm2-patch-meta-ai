@@ -176,6 +176,18 @@ pub fn get() -> std::sync::Arc<Others> {
     OTHERS.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone().unwrap_or_default()
 }
 
+/// 游戏版本（加载时记下，2.16.0：4+6 的官方版在 0.8.0 上挂不上去，要知道是哪个版本）
+static GAME_VERSION: RwLock<Option<(u32, u32, u32)>> = RwLock::new(None);
+
+pub fn set_game_version(version: (u32, u32, u32)) {
+    *GAME_VERSION.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(version);
+}
+
+/// None：还不知道（测试）
+pub fn game_version() -> Option<(u32, u32, u32)> {
+    *GAME_VERSION.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Test support.
 #[doc(hidden)]
 pub fn set(others: Others) {

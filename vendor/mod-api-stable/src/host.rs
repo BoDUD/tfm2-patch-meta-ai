@@ -611,6 +611,9 @@ pub struct SaveVtableV1 {
             out_len: *mut usize,
         ) -> bool,
     >,
+    /// 0 pending, 1 ready without this namespace, 2 ready with it. A non-null
+    /// output receives zero while pending or the current nonzero connection generation.
+    pub save_namespace_ready: Option<unsafe extern "C" fn(state: *const c_void, out_generation: *mut u64) -> u32>,
 }
 
 /// Client-side mod command/event messaging. Events are consumed by first
@@ -642,6 +645,10 @@ pub struct NetVtableV1 {
             out_payload_len: *mut usize,
         ) -> bool,
     >,
+    /// Queues a standard acceptance or decline for the specified club offer.
+    pub answer_manager_offer: Option<unsafe extern "C" fn(
+        state: *mut c_void, offer_index: usize, team_id: usize, created: i32, accept: bool,
+    ) -> bool>,
 }
 
 /// Management data read accessors. Only live inside an active game session
@@ -801,6 +808,15 @@ pub struct DataVtableV1 {
             out_len: *mut usize,
         ) -> bool,
     >,
+    /// Whether this client's current snapshot has completed its roster binding pass.
+    pub champion_roster_ready: Option<unsafe extern "C" fn(state: *const c_void) -> bool>,
+    // ---- ABI level 12 ----
+    // Career lists return the total count and write up to cap values.
+    pub manager_profiles: Option<unsafe extern "C" fn(state: *const c_void, out: *mut crate::ManagerProfileV1, cap: usize) -> usize>,
+    pub manager_offers: Option<unsafe extern "C" fn(state: *const c_void, out: *mut crate::ManagerOfferV1, cap: usize) -> usize>,
+    pub manager_changes: Option<unsafe extern "C" fn(state: *const c_void, out: *mut crate::ManagerChangeV1, cap: usize) -> usize>,
+    pub manager_pending_move: Option<unsafe extern "C" fn(state: *const c_void, out: *mut crate::ManagerMoveV1) -> bool>,
+    pub manager_renewal: Option<unsafe extern "C" fn(state: *const c_void, out: *mut crate::ManagerRenewalV1) -> bool>,
 }
 
 /// UI node query/mutation, handler registration, template spawn. Node paths

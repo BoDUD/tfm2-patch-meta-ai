@@ -216,6 +216,8 @@ pub enum Reset {
 pub struct Skip {
     pub champions: std::collections::HashSet<String>,
     pub items: std::collections::HashSet<String>,
+    /// 这个存档眼下能选的英雄（2.16.0，[`pool`]；None：BP 看得还太少，谁都算）。池子外的英雄哪一轮都不动，也不写进补丁公告
+    pub pool: Option<std::collections::HashSet<String>>,
 }
 
 /// One item's change in a round (2.9.0, `item_balance`): the 4+6 pack's key and the item's name, how many champions
@@ -635,16 +637,18 @@ pub fn make_round_with(
         None => Vec::new(),
     };
     let effects = items.filter(|_| rules.items).map(|inputs| item_effects(&item_changes, &inputs.builds, rules)).unwrap_or_default();
+    let in_pool = |name: &str| skip.pool.as_ref().is_none_or(|p| p.contains(name));
     let candidates: Vec<Candidate<'_>> = meta
         .champions
         .iter()
-        .filter(|c| !skip.champions.contains(&c.name))
+        .filter(|c| !skip.champions.contains(&c.name) && in_pool(&c.name))
         .map(|c| Candidate {
             name: &c.name,
             win: field_win(c, centre) + effects.get(&c.name).copied().unwrap_or(0.0),
             evidence: c.evidence,
             since_change: games_since_change(rounds, &meta.versions, c),
-            pooled: c.drafted > 0,
+            // 知道英雄池时就按池子（2.16.0），不知道时还是「保存的比赛里被选过或禁过」
+            pooled: skip.pool.as_ref().map_or(c.drafted > 0, |p| p.contains(&c.name)),
         })
         .collect();
     let could = qualified(&candidates, &before, rules);
@@ -659,10 +663,14 @@ pub fn make_round_with(
     // the unpicked buffs (2.10.0), besides balance_count: champions with too few games for the rule above
     let (fresh, eligible) = unpicked(&candidates, &before, rules);
     let summary = format!(
-        "{}; {} unpicked buffs of {eligible} eligible (balance_unpicked {}: in this save's pool, under {MIN_EVIDENCE} recent games, at most 50% against the field, under +{UNPICKED_CAP}%); win rates against this patch's field: the model's {:.1}% counts as 50%",
+        "{}; {} unpicked buffs of {eligible} eligible (balance_unpicked {}: in this save's pool, under {MIN_EVIDENCE} recent games, at most 50% against the field, under +{UNPICKED_CAP}%){}; win rates against this patch's field: the model's {:.1}% counts as 50%",
         summarize(&candidates, &before, rules, could.len(), changes.len()),
         fresh.len(),
         rules.unpicked,
+        match &skip.pool {
+            Some(p) => format!("; this save's pool: {} champions (the ban/pick lists of the last {POOL_WINDOW} drafts), {} others left alone", p.len(), meta.champions.len().saturating_sub(candidates.len())),
+            None => String::new(),
+        },
         crate::glm::sigmoid(centre) * 100.0
     );
     changes.extend(fresh);
@@ -1527,6 +1535,40 @@ struct Book {
     /// 塔和龙的基础生命上次读到的数，和那时的版本（玩家在数据库里改了没有）
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     seen_objectives: BTreeMap<Objective, (i64, String)>,
+    /// 英雄池（2.16.0）：每个英雄最后一次出现在第几场 BP 的可选名单里，和一共记了几场 BP
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pool_seen: BTreeMap<String, u32>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    drafts: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+/// 英雄池按最近这么多场 BP 算（2.16.0）：存档中途开了 LoL-only 这类只留一部分英雄的 Mod，之前 BP 里的英雄过一阵就不算了
+pub const POOL_WINDOW: u32 = 150;
+/// 记到这么多场 BP 才按英雄池挑（之前谁都算）
+pub const POOL_MIN_DRAFTS: u32 = 3;
+
+/// 选人时游戏给过的可选英雄并进账本（`drafts`：这一批来自几场 BP）
+pub fn note_pool(names: impl IntoIterator<Item = String>, drafts: u32) {
+    let mut st = store();
+    if st.file.is_none() || drafts == 0 {
+        return;
+    }
+    st.drafts += drafts;
+    let at = st.drafts;
+    for name in names {
+        st.pool_seen.insert(name, at);
+    }
+    st.unwritten = true;
+}
+
+/// 这个存档眼下的英雄池：最近 [`POOL_WINDOW`] 场 BP 的可选名单里出现过的英雄（None：BP 还看得太少）
+pub fn pool() -> Option<std::collections::HashSet<String>> {
+    let st = store();
+    (st.drafts >= POOL_MIN_DRAFTS).then(|| st.pool_seen.iter().filter(|(_, at)| st.drafts - **at < POOL_WINDOW).map(|(n, _)| n.clone()).collect())
 }
 
 #[derive(Default)]
@@ -1560,6 +1602,9 @@ struct Store {
     watched: VecDeque<(String, Watch)>,
     objectives_off: std::collections::HashSet<String>,
     seen_objectives: BTreeMap<Objective, (i64, String)>,
+    /// 英雄池（[`Book::pool_seen`]）
+    pool_seen: BTreeMap<String, u32>,
+    drafts: u32,
 }
 
 /// The newest round as the screens show it: every champion's power, and this round's steps.
@@ -1664,6 +1709,8 @@ fn load(st: &mut Store, book: Book) {
     st.seen = book.seen;
     st.watched = book.watched.into_iter().collect();
     st.seen_objectives = book.seen_objectives;
+    st.pool_seen = book.pool_seen;
+    st.drafts = book.drafts;
 }
 
 /// The save is closed (its kept matches written first).
@@ -1691,6 +1738,8 @@ fn write(st: &mut Store) {
         watched: st.watched.iter().cloned().collect(),
         objectives_off,
         seen_objectives: st.seen_objectives.clone(),
+        pool_seen: st.pool_seen.clone(),
+        drafts: st.drafts,
     };
     if let Ok(text) = serde_json::to_string(&book) {
         // 2.15.7：交给后台写。以前在比赛线程里拿着账本和比赛表的锁直接写，机械硬盘上一次卡了将近 10 秒，整个游戏跟着停
@@ -1795,7 +1844,7 @@ fn apply_theme(round: &mut Round, rounds: &[Round], rules: Rules, categories: &H
     let pool: Vec<(String, u8)> = meta
         .champions
         .iter()
-        .filter(|c| !skip.champions.contains(&c.name))
+        .filter(|c| !skip.champions.contains(&c.name) && skip.pool.as_ref().is_none_or(|p| p.contains(&c.name)))
         .filter_map(|c| Some((c.name.clone(), *categories.get(&c.name)?)))
         .collect();
     let available: Vec<u8> = crate::theme::CATEGORIES
@@ -3028,6 +3077,23 @@ mod tests {
     }
 
     #[test]
+    fn champions_out_of_the_save_s_pool_are_left_alone() {
+        // 两个英雄都赢太多、场次够；池子里只有一个（另一个被 LoL-only 这类 Mod 拿出了选人池）
+        let mut m = meta();
+        for c in m.champions.iter_mut() {
+            c.evidence = 200.0;
+            c.drafted = 50;
+        }
+        let names: Vec<String> = m.champions.iter().map(|c| c.name.clone()).collect();
+        let all = make_round_with(&m, &[], RULES, &Due::First("2027.4.1".into()), None, None, &Skip::default());
+        let only: std::collections::HashSet<String> = [names[0].clone()].into();
+        let pooled = make_round_with(&m, &[], RULES, &Due::First("2027.4.1".into()), None, None, &Skip { pool: Some(only.clone()), ..Skip::default() });
+        assert!(pooled.changes.iter().all(|c| only.contains(&c.champion)), "{:?}", pooled.changes);
+        assert!(all.changes.len() >= pooled.changes.len());
+        assert!(pooled.summary.contains("this save's pool: 1 champions"), "{}", pooled.summary);
+    }
+
+    #[test]
     fn item_reasons_follow_the_items_role_and_history() {
         use ItemRole::*;
         assert_eq!(item_role(&["magic_power", "magic_resistance_penetration"]), Mage);
@@ -3360,7 +3426,7 @@ mod tests {
     fn balance_skip_leaves_a_champion_alone_and_takes_its_power_off() {
         let m = meta();
         let rounds = vec![Round { version: "2027.4.1".into(), ..powered(&[("maddie", -10)], &[]) }];
-        let skip = Skip { champions: ["maddie".to_string()].into(), items: Default::default() };
+        let skip = Skip { champions: ["maddie".to_string()].into(), ..Skip::default() };
         let round = make_round_with(&m, &rounds, RULES, &Due::Patch("2027.4.2".into()), None, None, &skip);
         // maddie (73%) would be cut again; she is listed: her power comes off instead, nothing else changes her
         let maddie: Vec<&Change> = round.changes.iter().filter(|c| c.champion == "maddie").collect();

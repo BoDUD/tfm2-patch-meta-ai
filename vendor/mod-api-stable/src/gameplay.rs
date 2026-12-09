@@ -302,7 +302,7 @@ pub struct EffectTypeVtableV1 {
     pub may_adjust_range: Option<unsafe extern "C" fn(userdata: *const c_void) -> bool>,
     /// Extra range for this caster/target pair on top of
     /// `range + growth_range * (level - 1)` (the engine's
-    /// `EffectType::range_adjust`) — read by every range check, AI included.
+    /// `EffectType::range_adjust`). Position cast coordinates use caster-only range.
     pub range_adjust: Option<
         unsafe extern "C" fn(
             userdata: *const c_void,
@@ -310,6 +310,9 @@ pub struct EffectTypeVtableV1 {
             target: *const EntityViewV1,
         ) -> u64,
     >,
+    /// Static opt-in for the caster-only range bonus.
+    pub may_bonus_range: Option<unsafe extern "C" fn(*const c_void) -> bool>,
+    pub range_bonus: Option<unsafe extern "C" fn(*const c_void, *const EntityViewV1) -> u64>,
 }
 
 /// Passive callback table.

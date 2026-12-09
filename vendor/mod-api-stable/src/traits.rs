@@ -188,13 +188,19 @@ pub trait StableEffectType: Send + Sync + 'static {
         false
     }
 
-    /// Extra cast range for this caster/target pair on top of
-    /// `range + growth_range * (level - 1)` — e.g. a longer range while the
-    /// caster has an "empowered" buff. Every range check reads it, the AI's
-    /// included. Requires [`StableEffectType::may_adjust_range`].
+    /// Additional reach against this particular entity, after the caster's
+    /// ordinary range and bonus. Requires [`StableEffectType::may_adjust_range`].
+    /// Position inputs have no target; extend those with [`Self::range_bonus`].
     fn range_adjust(&self, _caster: &StableEntityView<'_>, _target: &StableEntityView<'_>) -> u64 {
         0
     }
+
+    /// Set once at registration to enable a caster-only bonus for every cast type.
+    fn may_bonus_range(&self) -> bool { false }
+
+    /// Adds to the ordinary range before coordinate clamping and target checks.
+    /// Requires [`Self::may_bonus_range`]. Return a deterministic caster-derived value.
+    fn range_bonus(&self, _caster: &StableEntityView<'_>) -> u64 { 0 }
 }
 
 /// Passive ability reacting to game events, mirroring `ModPassive`.
