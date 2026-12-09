@@ -326,6 +326,8 @@ const MAX_READS_PER_FRAME: u32 = 20;
 struct State {
     out_of_game: bool,
     save: Option<(usize, String)>,
+    /// 从什么时候起拿不到玩家的战队（2.16.0，[`NO_TEAM`]）
+    no_team_since: Option<Instant>,
     next_identity: Option<Instant>,
     next_list: Option<Instant>,
     unplayed_day: Option<(i32, u32, u32)>,
@@ -450,6 +452,7 @@ impl State {
             champions: Vec::new(),
             champion_read: None,
             nameless_since: None,
+            no_team_since: None,
             champions_file: crate::champions::file(),
             opened: Instant::now(),
             champions_retry_at: None,
@@ -529,6 +532,12 @@ impl ChampionRead {
         Self { behind, ..Self::new(Vec::with_capacity(count), Some(count), Some(0), list_time) }
     }
 }
+
+/// 没有自己战队的存档（2.16.0）：游戏 0.8.0 的「记者」身份，或者经理被解雇、还没找到下家。这时候用这个当战队编号：
+/// 模型、AI 选人、实时胜率、版本分析页照常；梯队表和对手侦察没有对象，跳过；平衡补丁照常生效，补丁公告没有收件箱可写，不写
+pub const NO_TEAM: usize = usize::MAX;
+/// 进了游戏这么久还拿不到玩家的战队，才算没有战队（读档时战队编号会晚一点来，别把普通存档当成记者）
+const NO_TEAM_WAIT: Duration = Duration::from_secs(10);
 
 /// A frame's time for reading champions (one champion at least): they are read once, when a save opens, and the
 /// model waits for them.
@@ -848,6 +857,7 @@ pub fn tick(game: &mut impl Game, in_game: bool, now: Instant) {
             }
             *st = State::new();
             shared::clear();
+            shared::set_save_id(None);
             crate::balance::close();
         }
         return;
@@ -900,8 +910,20 @@ fn run_steps(st: &mut State, game: &mut impl Game, cfg: &Arc<Config>, now: Insta
     // which save is open (another one may have been loaded without leaving the game scene)
     if due(st.next_identity, now) {
         st.next_identity = Some(now + IDENTITY_EVERY);
-        let Some(team) = game.player_team() else { return };
-        let identity = (team, game.team_name(team).unwrap_or_default());
+        let team = match game.player_team() {
+            Some(team) => {
+                st.no_team_since = None;
+                team
+            }
+            None => {
+                let since = *st.no_team_since.get_or_insert(now);
+                if now.saturating_duration_since(since) < NO_TEAM_WAIT {
+                    return;
+                }
+                NO_TEAM
+            }
+        };
+        let identity = (team, if team == NO_TEAM { String::new() } else { game.team_name(team).unwrap_or_default() });
         if st.save.as_ref() != Some(&identity) {
             if st.save.is_some() {
                 diag::log("another save is open: starting over");
@@ -910,13 +932,18 @@ fn run_steps(st: &mut State, game: &mut impl Game, cfg: &Arc<Config>, now: Insta
             st.out_of_game = false;
             st.next_identity = Some(now + IDENTITY_EVERY);
             shared::clear();
+            shared::set_save_id(None);
             crate::ui::forget_save();
             diag::reset_once();
-            diag::log(&format!("save open: team #{} {:?}", identity.0, identity.1));
-            shared::set_player_team(Some(identity.0));
+            if identity.0 == NO_TEAM {
+                diag::log("save open: the player has no team (a reporter, or a manager without a club - game 0.8.0): the model, AI BP and the live win chance work; no tier list or scouting; balance rounds play without patch notes (no inbox to write them to)");
+            } else {
+                diag::log(&format!("save open: team #{} {:?}", identity.0, identity.1));
+            }
+            shared::set_player_team((identity.0 != NO_TEAM).then_some(identity.0));
             // this save's matches from earlier sessions, if any (checked against the save later), read on a thread of
-            // their own (2.11.0)
-            if cache_on() {
+            // their own (2.11.0); a save without a team waits for its own id from the server
+            if cache_on() && identity.0 != NO_TEAM {
                 st.cache_load = Some((History::ByTeam, crate::cache::Loading::start(crate::cache::path(identity.0, &identity.1))));
             }
             // this save's balance patches: its book is opened once the server said which it is (`sync_balance`)
@@ -1879,6 +1906,9 @@ const MAX_RESENDS: u32 = 3;
 const SEND_GAP: Duration = Duration::from_secs(10);
 
 fn sync_tiers(st: &mut State, game: &mut impl Game, team: usize, now: Instant, plan_complete: bool, events: &[(String, Vec<u8>)]) {
+    if team == NO_TEAM {
+        return;
+    }
     let sync = &mut st.tiers;
     for (event, payload) in events {
         if event != RESULT_EVENT {
@@ -2158,6 +2188,7 @@ fn sync_balance(st: &mut State, game: &mut impl Game, cfg: &Config, team: usize,
             let (id, done, save) = (parts.next().unwrap_or(""), parts.next().unwrap_or("0"), parts.next().unwrap_or(""));
             if st.save_id.is_none() && !save.is_empty() {
                 st.save_id = Some(save.to_string());
+                shared::set_save_id(Some(save.to_string()));
                 // its own history file, read on a thread of its own (2.11.0); the team-named one is not needed then
                 if cache_on() {
                     st.cache_load = Some((History::Saved(save.to_string()), crate::cache::Loading::start(crate::cache::path_of(save))));
@@ -2584,6 +2615,10 @@ fn balance_request(st: &State, team: usize, round: &crate::balance::Round) -> Ba
     let items_news = crate::balance::item_news(round, chinese, &item_lines, &item_icon);
     // 塔和龙（2.13.0）：游戏是中文就写中文（看英雄的名字）
     let objectives_news = crate::objectives::news(&name, &round.objectives, game_in_chinese(st));
+    // 没有战队（记者等，2.16.0）：没有收件箱，公告和新闻都不写，这一轮照样生效
+    if team == NO_TEAM {
+        return BalanceRequest { team, off: true, round: round.id, ..BalanceRequest::default() };
+    }
     BalanceRequest {
         team,
         off: true,

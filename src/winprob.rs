@@ -47,6 +47,10 @@ pub const FEATURES: usize = 9;
 pub const NAMES: [&str; FEATURES] = ["draft", "blue side", "gold (k)", "kills", "towers", "level", "drakes", "Baron", "alive"];
 /// 系数随时间变的几个点（分钟）
 pub const KNOTS: [f32; 6] = [0.0, 5.0, 10.0, 15.0, 20.0, 30.0];
+/// 拟合时一步最多挪这么多（对数几率，2.16.0）
+const MAX_STEP: f64 = 1.0;
+/// 显示的胜率最高、最低到这里（对数几率 ±4.6 = 99% / 1%）
+const LOGIT_CAP: f32 = 4.6;
 const K: usize = KNOTS.len();
 
 /// 先验：每一项在每个时间点的系数（对数几率）和它能偏多远（标准差）。比赛少的时候就用它
@@ -340,9 +344,9 @@ impl Model {
         (0..FEATURES).map(|f| x[f] * self.at(f, minutes)).sum()
     }
 
-    /// 蓝方胜率
+    /// 蓝方胜率（1% 到 99%：比赛没结束就不说死）
     pub fn chance(&self, minutes: f32, x: &[f32; FEATURES]) -> f32 {
-        sigmoid(self.logit(minutes, x))
+        sigmoid(self.logit(minutes, x).clamp(-LOGIT_CAP, LOGIT_CAP))
     }
 }
 
@@ -352,6 +356,8 @@ pub struct Match {
     pub draft: f32,
     pub blue_won: bool,
     pub rows: Vec<Situation>,
+    /// 哪个存档的比赛（2.16.0，`"s"`；以前记的没有）
+    pub save: Option<String>,
 }
 
 impl Match {
@@ -359,7 +365,11 @@ impl Match {
     pub fn encode(&self) -> String {
         let round = |x: f32| (x * 100.0).round() / 100.0;
         let rows: Vec<Vec<f32>> = self.rows.iter().map(|s| s.row().iter().map(|x| round(*x)).collect()).collect();
-        serde_json::json!({ "v": 1, "d": round(self.draft), "w": u8::from(self.blue_won), "r": rows }).to_string()
+        let mut v = serde_json::json!({ "v": 1, "d": round(self.draft), "w": u8::from(self.blue_won), "r": rows });
+        if let Some(save) = &self.save {
+            v["s"] = serde_json::json!(save);
+        }
+        v.to_string()
     }
 
     pub fn parse(line: &str) -> Option<Match> {
@@ -376,7 +386,12 @@ impl Match {
                 Situation::from_row(&nums)
             })
             .collect::<Option<Vec<_>>>()?;
-        Some(Match { draft: v.get("d")?.as_f64()? as f32, blue_won: v.get("w")?.as_u64()? == 1, rows })
+        Some(Match {
+            draft: v.get("d")?.as_f64()? as f32,
+            blue_won: v.get("w")?.as_u64()? == 1,
+            rows,
+            save: v.get("s").and_then(|s| s.as_str()).map(str::to_string),
+        })
     }
 }
 
@@ -409,7 +424,23 @@ pub fn fit(matches: &[Match]) -> Option<Model> {
         .iter()
         .flat_map(|m| m.rows.iter().map(move |s| (expand(s, m.draft), if m.blue_won { 1.0 } else { 0.0 })))
         .collect();
-    for _ in 0..25 {
+    // 目标：对数似然加先验（越大越好）
+    let objective = |beta: &[f64]| -> f64 {
+        let mut total = 0f64;
+        for i in 0..n {
+            let (mean, sd) = (f64::from(PRIOR[i / K][i % K]), f64::from(PRIOR_SD[i / K]));
+            total -= (beta[i] - mean).powi(2) / (2.0 * sd * sd);
+        }
+        for (z, y) in &rows {
+            let eta: f64 = z.iter().map(|(i, v)| beta[*i] * v).sum();
+            // log σ(η) = -softplus(-η)，log(1-σ(η)) = -softplus(η)，大的 |η| 也不溢出
+            let softplus = |x: f64| x.max(0.0) + (-x.abs()).exp().ln_1p();
+            total -= if *y > 0.5 { softplus(-eta) } else { softplus(eta) };
+        }
+        total
+    };
+    let mut current = objective(&beta);
+    for _ in 0..40 {
         let mut grad = vec![0f64; n];
         let mut hess = vec![0f64; n * n];
         for i in 0..n {
@@ -428,12 +459,30 @@ pub fn fit(matches: &[Match]) -> Option<Model> {
                 }
             }
         }
-        let step = solve(&mut hess, grad, n)?;
+        let mut step = solve(&mut hess, grad, n)?;
+        // 2.16.0：以前每步整步走，数据接近一眼看出谁赢时（原版小地图比赛 11 分钟就完，第 10 分钟大局已定）牛顿法来回越跳越远，
+        // 系数跑到上万（日志：每千经济 +10097）。现在一步最多挪 [`MAX_STEP`]，走了目标没变好就减半
         let biggest = step.iter().fold(0f64, |m, s| m.max(s.abs()));
-        for (b, s) in beta.iter_mut().zip(&step) {
-            *b += s;
+        if biggest > MAX_STEP {
+            for s in &mut step {
+                *s *= MAX_STEP / biggest;
+            }
         }
-        if biggest < 1e-6 {
+        let mut t = 1.0f64;
+        let mut accepted = false;
+        for _ in 0..30 {
+            let trial: Vec<f64> = beta.iter().zip(&step).map(|(b, s)| b + t * s).collect();
+            let value = objective(&trial);
+            if value.is_finite() && value >= current - 1e-9 {
+                beta = trial;
+                current = value;
+                accepted = true;
+                break;
+            }
+            t *= 0.5;
+        }
+        let moved = biggest.min(MAX_STEP) * t;
+        if !accepted || moved < 1e-6 {
             break;
         }
     }
@@ -579,7 +628,12 @@ pub fn maybe_fit() {
 
 /// 读记录、拟合、用最近两成比赛检验，日志写一行
 pub fn refit() {
-    let matches = read();
+    let all = read();
+    // 2.16.0：只用这个存档的比赛（够 [`MIN_MATCHES`] 场时）。以前所有存档、两种地图的比赛混在一起学，大地图二三十分钟、
+    // 原版小地图十一分钟的比赛当成一回事
+    let here = crate::shared::save_id();
+    let mine: Vec<Match> = all.iter().filter(|m| here.is_some() && m.save == here).cloned().collect();
+    let (matches, whose) = if mine.len() >= MIN_MATCHES { (mine, "this save's") } else { (all, "every save's") };
     if matches.len() < MIN_MATCHES {
         diag::log_once(
             "winprob-few",
@@ -598,7 +652,7 @@ pub fn refit() {
         format!("; on the newest fifth after fitting the rest: log loss {loss:.3} (starting values {loss0:.3}), Brier {brier:.3} ({brier0:.3})")
     });
     diag::log(&format!(
-        "[winprob] fitted on {} matches ({} rows){checked}; at 10 min: draft x{:.2}, gold {:+.2} a thousand, kills {:+.3}, towers {:+.2}, \
+        "[winprob] fitted on {} of {whose} matches ({} rows){checked}; at 10 min: draft x{:.2}, gold {:+.2} a thousand, kills {:+.3}, towers {:+.2}, \
          level {:+.2}, drakes {:+.2}, Baron {:+.2}, alive {:+.2}",
         model.matches,
         model.rows,
@@ -782,7 +836,12 @@ pub fn on_tick(sim: &StableSim<'_>, on: bool) {
     }
     if let Some(w) = winner {
         if record && w < 2 && !tracker.rows.is_empty() {
-            append(&Match { draft: tracker.draft.unwrap_or(0.0), blue_won: w == 0, rows: std::mem::take(&mut tracker.rows) });
+            append(&Match {
+                draft: tracker.draft.unwrap_or(0.0),
+                blue_won: w == 0,
+                rows: std::mem::take(&mut tracker.rows),
+                save: crate::shared::save_id(),
+            });
             diag::log_once("winprob-first", "[winprob] the first match is in winprob.jsonl (the server's runs write one line a match)");
         }
         tracker.done = true;
@@ -1002,15 +1061,71 @@ mod tests {
         assert_eq!(t.step(&f, 60.0, true, false, &model, &draft).winner, Some(1));
     }
 
+    /// 原版小地图那样十来分钟就结束、第 10 分钟领先的一方几乎都赢的比赛：系数不再跑飞（2.16.0，日志里每千经济 +10097）
+    #[test]
+    fn short_lopsided_matches_keep_the_fit_sane() {
+        let mut seed = 99u64;
+        let mut rnd = || {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 11) as f32 / (1u64 << 53) as f32
+        };
+        let mut matches = Vec::new();
+        for _ in 0..600 {
+            let lead = (rnd() - 0.5) * 8.0;
+            let blue_won = if lead.abs() > 0.5 { lead > 0.0 } else { rnd() < 0.5 };
+            let rows = (1..=22)
+                .map(|k| {
+                    let minutes = k as f32 * 0.5;
+                    let g = lead * minutes / 11.0;
+                    Situation { minutes, gold_k: g, kills: g * 2.0, towers: (g / 2.0).round(), level: g / 4.0, drakes: 0.0, baron: 0.0, alive: 0.0 }
+                })
+                .collect();
+            matches.push(Match { draft: 0.0, blue_won, rows, save: None });
+        }
+        let model = fit(&matches).expect("a fit");
+        for f in 0..FEATURES {
+            for k in 0..K {
+                assert!(model.coef[f][k].abs() < 30.0, "{} at {} min: {}", NAMES[f], KNOTS[k], model.coef[f][k]);
+            }
+        }
+        let late = model.chance(10.0, &[0.0, 1.0, 3.0, 6.0, 1.0, 0.7, 0.0, 0.0, 0.0]);
+        assert!((0.9..=0.991).contains(&late), "a big lead at 10 minutes of an 11-minute game: {late}");
+        assert!(model.chance(10.0, &[0.0, 1.0, 300.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]) <= 0.991, "never said for sure");
+    }
+
+    /// 手动跑：`PMA_WINPROB=<winprob.jsonl> cargo test --lib fit_a_real_file -- --ignored --nocapture`，用真记录看拟合
+    #[test]
+    #[ignore]
+    fn fit_a_real_file() {
+        let path = std::env::var("PMA_WINPROB").expect("PMA_WINPROB");
+        let text = std::fs::read_to_string(path).unwrap();
+        let matches: Vec<Match> = text.lines().filter_map(Match::parse).collect();
+        let cut = matches.len() * 4 / 5;
+        let model = fit(&matches[..cut]).unwrap();
+        let (loss, brier) = score(&model, &matches[cut..]);
+        let (loss0, brier0) = score(&Model::default(), &matches[cut..]);
+        println!("{} matches; newest fifth: log loss {loss:.3} (starting values {loss0:.3}), Brier {brier:.3} ({brier0:.3})", matches.len());
+        for t in [5.0, 10.0, 15.0] {
+            println!(
+                "at {t} min: draft x{:.2}, gold {:+.2}/k, kills {:+.3}, towers {:+.2}, level {:+.2}, drakes {:+.2}, Baron {:+.2}, alive {:+.2}",
+                model.at(0, t), model.at(2, t), model.at(3, t), model.at(4, t), model.at(5, t), model.at(6, t), model.at(7, t), model.at(8, t)
+            );
+        }
+    }
+
     #[test]
     fn a_match_line_round_trips() {
         let m = Match {
             draft: 0.31,
             blue_won: true,
             rows: vec![Situation { minutes: 0.5, gold_k: 1.25, kills: 2.0, towers: -1.0, level: 0.4, drakes: 1.0, baron: 0.0, alive: 1.0 }],
+            save: Some("abc123de".into()),
         };
         let back = Match::parse(&m.encode()).unwrap();
         assert_eq!(back, m);
+        // 2.15.x 记的行没有存档编号
+        let old = Match::parse(r#"{"v":1,"d":0.1,"w":0,"r":[[0.5,1.0,0.0,0.0,0.0,0.0,0.0,0.0]]}"#).unwrap();
+        assert_eq!(old.save, None);
         assert!(Match::parse("{\"v\":2}").is_none() && Match::parse("junk").is_none());
     }
 
@@ -1039,7 +1154,7 @@ mod tests {
             // 胜负按最后一行的局面掷
             let last = rows.last().unwrap();
             let p = truth.chance(last.minutes, &last.features(draft));
-            matches.push(Match { draft, blue_won: rnd() < p, rows });
+            matches.push(Match { draft, blue_won: rnd() < p, rows, save: None });
         }
         let fitted = fit(&matches).expect("enough matches");
         assert!((fitted.at(2, 11.0) - 0.5).abs() < 0.15, "gold {}", fitted.at(2, 11.0));

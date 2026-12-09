@@ -253,3 +253,14 @@ pub fn note_draft_pool(names: impl IntoIterator<Item = String>) {
 pub fn take_draft_pool() -> Option<(std::collections::HashSet<String>, u32)> {
     DRAFT_POOL.lock().unwrap_or_else(PoisonError::into_inner).take()
 }
+
+/// 打开的存档自己的编号（服务端说的，`server::save_id`；2.16.0：实时胜率的记录按存档分开）
+static SAVE_ID: RwLock<Option<String>> = RwLock::new(None);
+
+pub fn set_save_id(id: Option<String>) {
+    *SAVE_ID.write().unwrap_or_else(PoisonError::into_inner) = id;
+}
+
+pub fn save_id() -> Option<String> {
+    SAVE_ID.read().unwrap_or_else(PoisonError::into_inner).clone()
+}
