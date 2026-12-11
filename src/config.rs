@@ -59,12 +59,15 @@ pub struct Config {
     /// How many win-rate points a turn an AI team may give up for variety: its own read of the
     /// champions varies from draft to draft (0 = always the model's best).
     pub ai_variety: f32,
-    /// Teams drafted by the model (AI teams with `ai_bp`, the player's after an auto BP) also
-    /// play the strategy the model rates best for their five champions.
+    /// AI teams drafted by the model (`ai_bp`) also play the strategy the model rates best for their five champions
+    /// (the player's team after an auto BP: [`Config::coach_tactics`]).
     pub ai_tactics: bool,
     /// 换成模型的战术要比队伍原来的好多少（对数几率，2.13.2；用户：「AI 战术更积极」）：0 = 只要更好就换（默认），
     /// 0.1 = 2.7.8 - 2.13.1 的「明显更好才换」
     pub ai_tactics_margin: f32,
+    /// 教练托管替玩家 BP 的比赛（`coach` 开着、自动 BP），玩家这边开局也按模型选战术，门槛一样是 `ai_tactics_margin`
+    /// （2.16.2，用户：「全修，含托管战术」——以前只有 AI 队伍有）
+    pub coach_tactics: bool,
     /// This mod makes the balance patches (`balance`, 2.8.0): a round per game patch (written into the game's own
     /// patch notes), the game's own champion patches off while it is on.
     pub balance: bool,
@@ -193,6 +196,7 @@ impl Default for Config {
             ai_variety: 1.0,
             ai_tactics: false,
             ai_tactics_margin: 0.0,
+            coach_tactics: false,
             balance: false,
             balance_count: 30,
             balance_max: 20,
@@ -362,6 +366,7 @@ fn apply(cfg: &mut Config, key: &str, value: &str) -> Result<(), String> {
         "ai_variety" => cfg.ai_variety = number(value)?,
         "ai_tactics" => cfg.ai_tactics = flag(value)?,
         "ai_tactics_margin" => cfg.ai_tactics_margin = number(value)?.clamp(0.0, 1.0),
+        "coach_tactics" => cfg.coach_tactics = flag(value)?,
         "balance" => cfg.balance = flag(value)?,
         // up to 60 and 50 since 2.9.0 (the user: 「英雄上限调多点吧 最多60个 还有max也调高点」); balance_max up to the
         // champions' CAP, 80 since 2.10.0
@@ -635,7 +640,7 @@ fn reload(path: &PathBuf) {
 
 pub fn summary(c: &Config) -> String {
     format!(
-        "ban_pick={} coach={} ai_bp={} ai_variety={} ai_tactics={} ai_tactics_margin={} tier_list={} patches={} drift={} change={} patch_shift={} solo_weight={} \
+        "ban_pick={} coach={} ai_bp={} ai_variety={} ai_tactics={} ai_tactics_margin={} coach_tactics={} tier_list={} patches={} drift={} change={} patch_shift={} solo_weight={} \
          lol_prior={} stats={} skills={} recency={} reworked=[{}] roles={} players={} mastery={} pairs={} pick_strength={} \
          ban_strength={} edge_scale={} player_mastery={} min_games={} s={}% a={}% b={}% c={}% unranked={} report={} draft_overlay={} grid_values={} lane_tags={} live_win_chance={} panel_opacity={} meta_page={} explore={} \
          balance={} balance_count={} balance_max={} balance_per_point={} balance_unpicked={} item_balance={} item_balance_count={} item_balance_max={} \
@@ -648,6 +653,7 @@ pub fn summary(c: &Config) -> String {
         c.ai_variety,
         if c.ai_tactics { "on" } else { "off" },
         c.ai_tactics_margin,
+        if c.coach_tactics { "on" } else { "off" },
         c.tier_list.as_str(),
         c.patches,
         c.drift,
@@ -762,10 +768,10 @@ ai_bp=off
 ai_variety=1
 ; ai_tactics : AI teams the model drafts (ai_bp on) also play the strategy the model rates best
 ;              for their five champions (the tactics screen's ★) where it is better than their own
-;              by ai_tactics_margin, set when the match starts. Your own team keeps your strategy.
-;              Game finish stays each team's coach's choice.
+;              by ai_tactics_margin, set when the match starts. Your own team keeps your strategy
+;              (after an auto BP: see coach_tactics). Game finish stays each team's coach's choice.
 ; ai_tactics : 由模型 BP 的 AI 队伍（ai_bp 开着时）在比赛开始时也按模型给这五个英雄选战术（战术界面上
-;              ★ 的那些；比原来的好 ai_tactics_margin 以上才换）。你自己的战术不动，自动 BP 也一样。
+;              ★ 的那些；比原来的好 ai_tactics_margin 以上才换）。你自己的战术不动（托管时见 coach_tactics）。
 ;              「收官」由各队教练自己选。
 ai_tactics=off
 ; ai_tactics_margin : how much better (log-odds) the model's option must be before an AI team
@@ -774,6 +780,14 @@ ai_tactics=off
 ; ai_tactics_margin : 模型的战术要比 AI 队伍原来的好多少（对数几率）才换：0 = 只要更好就换（2.13.2 起默认），
 ;              0.1 = 明显更好才换（2.7.8～2.13.1），最大 1。
 ai_tactics_margin=0
+; coach_tactics : when the coach override drafted your team (coach on, auto BP), your team also
+;              plays the strategy the model rates best for its five champions, as the AI teams do
+;              with ai_tactics (by ai_tactics_margin; game finish stays your coach's). off = your
+;              team plays the strategy of the tactics screen.
+; coach_tactics : 教练托管替你 BP 的比赛（coach 开着、自动 BP），开局时你的队伍也按模型给这五个英雄选战术，
+;              跟 ai_tactics 给 AI 队伍的一样（比原来的好 ai_tactics_margin 以上才换；「收官」还是你的教练选）。
+;              off = 用战术界面上的战术。
+coach_tactics=off
 ; balance : this mod makes the balance patches instead of the game. On every patch the game
 ;           makes (and once right away, as a hotfix: 2027.4.1b) the champions the model rates
 ;           furthest outside a 48-52% win rate (with enough games, at most balance_count, up to

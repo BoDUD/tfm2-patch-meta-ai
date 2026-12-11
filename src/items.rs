@@ -51,14 +51,39 @@ pub fn builds_mod() -> Option<&'static str> {
 }
 
 /// mods.json 里启用的那一版；官方版不支持游戏 0.8.0（4+6 作者的说明，游戏日志里是 `unsupported PE build`），0.8.0 上只启用
-/// 官方版等于没装。mods.json 读不到（测试）时：有文件夹的那一版
+/// 官方版等于没装——除非它这次启动真的跑起来了（2.16.2：12-10 起原名文件夹里装的是能在 0.8.0 跑的移植版，以前一律跳过，
+/// 装备平衡就一直没出）。mods.json 读不到（测试）时：有文件夹的那一版
 fn active(ids: &[&'static str; 3]) -> Option<&'static str> {
-    let official_runs = crate::compat::game_version().is_none_or(|v| v < (0, 8, 0));
-    let usable = ids.iter().copied().filter(|id| *id != ids[2] || official_runs);
-    match crate::compat::get().enabled.as_ref() {
-        Some(enabled) => usable.into_iter().find(|id| enabled.iter().any(|e| e == id)),
-        None => usable.into_iter().find(|id| mod_folder(id).is_some_and(|p| p.is_dir())),
+    active_with(ids, crate::compat::game_version(), crate::compat::get().enabled.as_deref(), started_here)
+}
+
+fn active_with(
+    ids: &[&'static str; 3],
+    game: Option<(u32, u32, u32)>,
+    enabled: Option<&[String]>,
+    started: impl Fn(&str) -> bool,
+) -> Option<&'static str> {
+    let official_runs = game.is_none_or(|v| v < (0, 8, 0));
+    let usable = |id: &str| id != ids[2] || official_runs || started(id);
+    match enabled {
+        Some(enabled) => ids.iter().copied().filter(|id| enabled.iter().any(|e| e == id)).find(|id| usable(id)),
+        None => ids.iter().copied().filter(|id| mod_folder(id).is_some_and(|p| p.is_dir())).find(|id| usable(id)),
     }
+}
+
+/// 4+6 的包每次启动都在自己文件夹里写 `equipment-startup-<进程号>.log`，起来了就有一行 `[startup] READY`。这个游戏进程的
+/// 那份写了 READY，就是它这次真的在跑
+fn started_here(id: &str) -> bool {
+    let Some(dir) = mod_folder(id) else { return false };
+    let ready = started_in(&dir, std::process::id());
+    if ready {
+        diag::log_once(&format!("items-started-{id}"), &format!("[items] {id} runs on this game (its startup log for this game says READY)"));
+    }
+    ready
+}
+
+fn started_in(dir: &Path, pid: u32) -> bool {
+    std::fs::read_to_string(dir.join(format!("equipment-startup-{pid}.log"))).is_ok_and(|t| t.contains("[startup] READY"))
 }
 /// The pack's buff on an item's holder (`item_owned_<mod id>_<key>_<8 hex>`).
 pub const OWNED: &str = "item_owned_";
@@ -386,7 +411,7 @@ pub const ITEMS_DIR_ENV: &str = "PATCH_META_AI_ITEMS_DIR";
 static CATALOG: LazyLock<Option<Arc<Catalog>>> = LazyLock::new(|| {
     let Some(id) = items_mod() else {
         diag::log(&format!(
-            "[items] no 4+6 item pack is in use ({}; the official pack does not run on game 0.8.0): no item balance",
+            "[items] no 4+6 item pack is in use ({}; on game 0.8.0 the plain-named pack counts once its startup log for this game says READY): no item balance",
             match crate::compat::get().enabled.as_ref() {
                 Some(e) => format!("enabled: {}", e.iter().filter(|m| m.starts_with("alele_")).cloned().collect::<Vec<_>>().join(", ")),
                 None => "mods.json not readable".to_string(),
@@ -638,6 +663,30 @@ mod tests {
         enabled(&[]);
         assert_eq!(items_mod(), None);
         crate::compat::set(crate::compat::Others::default());
+    }
+
+    #[test]
+    fn the_plain_named_pack_counts_on_080_once_it_started_here() {
+        // 2.16.2：12-10 起原名文件夹里是能在 0.8.0 跑的移植版，这次启动写了 READY 就算
+        let on = |ids: &[&str]| -> Vec<String> { ids.iter().map(|s| s.to_string()).collect() };
+        let plain = on(&[ITEMS_MOD, BUILDS_MOD]);
+        let v080 = Some((0, 8, 0));
+        assert_eq!(active_with(&ITEMS_MODS, v080, Some(&plain), |_| false), None, "not started: the official pack that does not run");
+        assert_eq!(active_with(&ITEMS_MODS, v080, Some(&plain), |id| id == ITEMS_MOD), Some(ITEMS_MOD));
+        assert_eq!(active_with(&BUILDS_MODS, v080, Some(&plain), |id| id == BUILDS_MOD), Some(BUILDS_MOD));
+        assert_eq!(active_with(&ITEMS_MODS, Some((0, 7, 3)), Some(&plain), |_| false), Some(ITEMS_MOD), "before 0.8.0 it always runs");
+        let both = on(&["alele_runes_and_items_080", ITEMS_MOD]);
+        assert_eq!(active_with(&ITEMS_MODS, v080, Some(&both), |_| true), Some("alele_runes_and_items_080"), "the 0.8.0 pack first");
+        // 启动日志：这个进程的、写了 READY 的才算
+        let dir = std::env::temp_dir().join(format!("pma_items_started_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("equipment-startup-4242.log");
+        std::fs::write(&log, "1 pid=4242 [entry] BEGIN component=main abi=13\n").unwrap();
+        assert!(!started_in(&dir, 4242), "not ready yet");
+        std::fs::write(&log, "1 pid=4242 [entry] BEGIN component=main abi=13\n2 pid=4242 [startup] READY startup diagnostics closed\n").unwrap();
+        assert!(started_in(&dir, 4242));
+        assert!(!started_in(&dir, 4243), "another game's start");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

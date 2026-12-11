@@ -2,8 +2,8 @@
 //! rates best for their five champions (`plan::tactics_for`, the tactics screen's ★), set when
 //! the match starts (`StableMatchHook::on_match_start`, `strategy_set_json`). A setting keeps the
 //! team's own option unless the advised one is worth `ai_tactics_margin` more by the model (2.13.2: 0 by default -
-//! any better option is taken; 0.1 fixed before, [`OLD_MARGIN`]); the player's team always keeps the player's own
-//! strategy, auto BP or not.
+//! any better option is taken; 0.1 fixed before, [`OLD_MARGIN`]); the player's team keeps the player's own strategy -
+//! unless the coach override drafted it (auto BP) and `coach_tactics` is on (2.16.2): then it plays the model's too.
 //!
 //! A match is simulated more than once: the server plays it out first (`ServerPresim`, the
 //! result), the client plays it again to show it, and replays play it again later. Every run
@@ -227,14 +227,19 @@ fn players_side(sides: &[Vec<String>; 2], player: Option<&shared::PlayerDraft>) 
     }
 }
 
-/// Which sides of a match play the model's strategy: every AI side when `ai_bp` is on, never
-/// the player's (after an auto BP too: the player's own strategy stays).
-fn model_sides(sides: &[Vec<String>; 2], player: Option<&shared::PlayerDraft>, ai_bp: bool) -> [bool; 2] {
-    let mut out = [ai_bp; 2];
-    if let Some((side, _)) = players_side(sides, player) {
-        out[side] = false;
+/// Which sides of a match play the model's strategy: every AI side with `ai` (`ai_tactics` and `ai_bp`), the
+/// player's only after an auto BP with `coach` (`coach_tactics` and `coach`, 2.16.2; else the player's own strategy).
+fn model_sides(sides: &[Vec<String>; 2], player: Option<&shared::PlayerDraft>, ai: bool, coach: bool) -> [bool; 2] {
+    let mut out = [ai; 2];
+    if let Some((side, auto)) = players_side(sides, player) {
+        out[side] = coach && auto;
     }
     out
+}
+
+/// 这个模块这次有没有事做：AI 队伍的战术（`ai_tactics`），或者托管时我方的战术（`coach_tactics`，2.16.2）
+fn wanted(cfg: &config::Config) -> bool {
+    cfg.ai_tactics || (cfg.coach_tactics && cfg.coach)
 }
 
 pub struct TacticsHook;
@@ -316,7 +321,7 @@ impl StableMatchHook for TacticsHook {
         crate::balance::on_tick(sim, config::get().balance, config::get().item_balance, config::get().objective_balance);
         // 实时胜率（2.15.0）：服务端预演记录，客户端看比赛算胜率
         crate::winprob::on_tick(sim, config::get().live_win_chance);
-        if !config::get().ai_tactics {
+        if !wanted(&config::get()) {
             return;
         }
         if !START_LOGGED.swap(true, Ordering::Relaxed) {
@@ -328,7 +333,7 @@ impl StableMatchHook for TacticsHook {
     fn on_match_tick(&self, sim: &mut StableSim<'_>, _rng_seed: u64) {
         crate::balance::on_tick(sim, config::get().balance, config::get().item_balance, config::get().objective_balance);
         crate::winprob::on_tick(sim, config::get().live_win_chance);
-        if sim.tick() > TICK_WINDOW || !config::get().ai_tactics {
+        if sim.tick() > TICK_WINDOW || !wanted(&config::get()) {
             return;
         }
         if !TICK_LOGGED.swap(true, Ordering::Relaxed) {
@@ -342,7 +347,7 @@ impl StableMatchHook for TacticsHook {
 /// champions are not all there yet.
 fn apply(sim: &mut StableSim<'_>) -> bool {
     let cfg = config::get();
-    if !cfg.ai_tactics {
+    if !wanted(&cfg) {
         return true;
     }
     // the five champions of each team (team 0 = blue)
@@ -375,7 +380,7 @@ fn apply(sim: &mut StableSim<'_>) -> bool {
                 return true;
             };
             let player = shared::player_draft();
-            let model = model_sides(&sides, player.as_deref(), cfg.ai_bp);
+            let model = model_sides(&sides, player.as_deref(), cfg.ai_tactics && cfg.ai_bp, cfg.coach_tactics && cfg.coach);
             let mut plan: [Option<Strategy>; 2] = [None, None];
             for side in 0..2 {
                 if !model[side] {
@@ -420,9 +425,10 @@ fn apply(sim: &mut StableSim<'_>) -> bool {
                     show(&plan[1]),
                     match mine {
                         Some((side, auto)) => format!(
-                            " (you: {}{}, your own tactics)",
+                            " (you: {}{}, {})",
                             ["blue", "red"][side],
-                            if auto && cfg.coach { ", auto BP" } else { "" }
+                            if auto && cfg.coach { ", auto BP" } else { "" },
+                            if model[side] { "the model's tactics: coach_tactics" } else { "your own tactics" }
                         ),
                         None => String::new(),
                     }
@@ -485,16 +491,20 @@ mod tests {
         let (a, b) = (five("a"), five("b"));
         let sides = [a.clone(), b.clone()];
         // not the player's match: every AI side with ai_bp
-        assert_eq!(model_sides(&sides, None, true), [true, true]);
-        assert_eq!(model_sides(&sides, None, false), [false, false]);
-        // the player's match, the player blue: red only, after an auto BP too
+        assert_eq!(model_sides(&sides, None, true, true), [true, true]);
+        assert_eq!(model_sides(&sides, None, false, true), [false, false]);
+        // the player's match, the player blue: red only, after an auto BP too without coach_tactics
         let mut p = shared::PlayerDraft { sides: [a.clone(), b.clone()], side: 0, auto: false };
-        assert_eq!(model_sides(&sides, Some(&p), true), [false, true]);
+        assert_eq!(model_sides(&sides, Some(&p), true, true), [false, true], "the player drafted: the player's own strategy");
         p.auto = true;
-        assert_eq!(model_sides(&sides, Some(&p), true), [false, true], "the player's own strategy after an auto BP");
+        assert_eq!(model_sides(&sides, Some(&p), true, false), [false, true], "the player's own strategy after an auto BP");
+        // 2.16.2 coach_tactics：托管替你选的人，开局战术也按模型
+        assert_eq!(model_sides(&sides, Some(&p), true, true), [true, true]);
+        assert_eq!(model_sides(&sides, Some(&p), false, true), [true, false], "coach_tactics without ai_tactics: ours only");
         // the same match with the sides the other way round
         let flipped = [b, a];
-        assert_eq!(model_sides(&flipped, Some(&p), true), [true, false]);
+        assert_eq!(model_sides(&flipped, Some(&p), true, false), [true, false]);
+        assert_eq!(model_sides(&flipped, Some(&p), false, true), [false, true]);
     }
 
     #[test]

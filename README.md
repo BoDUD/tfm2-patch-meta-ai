@@ -54,6 +54,15 @@
 - **地狱人机（Hell Draft AI，`hell_draft_ai`）**：它整手决定 AI 队伍的 BP，几乎没有随机性，主要按存档胜率（它自己的统计）和属性给英雄评级。检测到它启用且接管 AI 队伍时，本 Mod 按它的方式预测对方：每个英雄加上它的偏好（本版本 AI 队伍的选用 + 禁用率，和它 `cache/history.json` 里的胜率，各最多约 ±0.5 对数几率），"敌可能"和推演里对方的选人按这个偏好；对方的禁用（敌禁? 和推演）按"最强位置的强度 + 偏好"排序，而不是按禁掉后我方损失多少。它的 `ally_draft_ai` 开着时 `diag.log` 会提醒：本 Mod 的教练托管排在最后，复盘显示被盖掉时在它的配置器（F7）里关掉"我方 AI"。本 Mod 只读它的文件，不改。另外它算作"接管 AI 选人的 Mod"：`ban_pick=auto` 时让给它。
 - `diag.log` 里的模型检验行（`[model] model check ...`）以前可能因为排队的拟合被跳过而不出现，现在总会写。
 
+## 2.16.2：赛季大补丁不再在赛季中间误发；4+6 移植版的装备平衡；国际赛认得出我方；托管时我方也用模型的战术
+
+用户 12-12：「我方地狱AI 教练模式开了吗 怎么胜率突然这么惨」。查下来教练托管一直在做（每场 10 手都是它定的），但有下面几处问题，用户：「全修，含托管战术」。
+
+- **赛季大补丁误发**：游戏下一个版本快到时，客户端先把这一轮做好交给服务端，补丁公告出来的那一刻写进去（2.8.1 起）。这样提前备好的一轮用的是占位的版本号 `{NEXT_PATCH}`，判断换没换赛季时被当成了新赛季，所以开着 `balance_season` 时每次提前备的都是赛季大补丁：一个存档在 2026.1.2 就于赛季中间出了一次（改了 75 个英雄，所有战士 -10%、所有坦克 +10%），2026.3.0 前又备了一次（后来撤了）。现在提前备时两版都做，普通的一版和赛季大补丁一版；版本号出来以后，换了赛季（版本号的年份变了）写赛季那版，没换写普通那版。占位的版本号不再算换赛季。
+- **4+6 的装备平衡**：2.16.0 起，游戏 0.8.0 上原名的 4+6（`alele_runes_and_items` / `alele_equipment_selection`）一律当成跑不了的官方版。可 12-10 起这两个文件夹里装的是能在 0.8.0 跑的移植版，结果装备平衡一直没出（`diag.log` 里是 `no 4+6 item pack is in use`）。现在原名的包这次启动写的日志（它文件夹里的 `equipment-startup-<进程号>.log`）有 `[startup] READY`，就算在用。
+- **国际赛认我方**：国际赛的队名后面带赛区（「Invictus Gaming 中国」），选人界面认不出哪边是你，就当成蓝方。你在红方时，面板的建议、换位阶段排的队、复盘的统计（`ours 0 ... 0 of them made`）都弄反了，对方的选手和风格也找不到。现在队名后面隔着空格还有字也算；两边都对得上就不认，跟以前一样。教练托管本身不受影响：它不照面板，自己按真实的那一边选。
+- **托管时我方也用模型的战术**（`coach_tactics`，默认关）：以前开着 `ai_tactics` 时，AI 队伍开局按模型给自己的五个英雄选战术，你的队伍一直用自己的（托管时就是游戏自带教练定的，一个存档 67 场换了 64 套）。现在教练托管替你 BP 的比赛（`coach` 开着、自动 BP）里，开着 `coach_tactics` 时你的队伍也一样换：比原来的好 `ai_tactics_margin` 以上才换，「收官」还是你的教练选。自己 BP 的比赛不动。`diag.log` 里你的比赛写 `the model's tactics: coach_tactics`。
+
 ## 2.16.1：赛季大补丁默认关
 
 用户 12-09，要发布包时：「给我压缩包的话赛季大补丁默认关就行了」。`balance_season` 的默认值和模板改成 off，想要的在设置里写 `balance_season=on`。已经写了 `balance_season=on` 的设置文件照旧。
@@ -430,8 +439,9 @@
 | | `ai_bp` | off | AI BP：所有 AI 队伍完全按本 Mod 的建议禁和选（含 3+2 推演、对手习惯），盖过其他 BP Mod |
 | | `ai_variety` | 1 | AI BP 的多样性：每局对英雄的判断浮动，每一手最多让出这么多胜率点（0～5，0 = 永远选最佳） |
 | | `ai_style` | 1 | AI 战队的风格（2.14.0）：开着 `ai_bp` 时 AI 选人往自己的风格上靠，每一手最多为此让出这么多胜率点（0～5，0 = 不照风格选）；对方风格写在 BP 界面上 |
-| | `ai_tactics` | off | 由模型 BP 的 AI 队伍开场时按模型选战术（比原来的好 `ai_tactics_margin` 以上才换；你自己的战术不动；「收官」留给各队教练） |
+| | `ai_tactics` | off | 由模型 BP 的 AI 队伍开场时按模型选战术（比原来的好 `ai_tactics_margin` 以上才换；你自己的战术不动，托管时见 `coach_tactics`；「收官」留给各队教练） |
 | | `ai_tactics_margin` | 0 | 模型的战术要比 AI 队伍原来的好多少（对数几率）才换：0 = 只要更好就换（2.13.2 起），0.1 = 明显更好才换（以前），0～1 |
+| | `coach_tactics` | off | 教练托管替你 BP 的比赛（`coach` 开着、自动 BP），开局时你的队伍也按模型选战术，跟 `ai_tactics` 给 AI 队伍的一样（2.16.2） |
 | | `coach` | off | 教练托管时你自己的队伍完全照面板的建议禁和选（2.15.3 起默认关；即使 `ban_pick=off`，别的 Mod 接管时也以它为准） |
 | `[model]` | `patches` | 12 | 模型回看的版本数（含当前，1～12） |
 | | `drift` / `change` | 0.08 / 0.3 | 英雄强度每个版本的变化幅度：未改动 / 被补丁改动（对数几率） |
@@ -506,6 +516,8 @@
 "按胜率调整 ban/pick + 自动梯队"的思路最早来自 yudra 的创意工坊 Mod「Win-Rate Ban/Pick AI + Champion Tiers」，失效原因见 [docs/background.md](docs/background.md)。选人界面标注、高级统计、对手位置标签等功能方向受 Bowsori 的「Drafter's Toolbox」「Terminator Draft AI」启发；UI 路径和界面重建的经验参考了 shirograhm 的开源 Mod「Riot Games Item Expansion Pack」（MIT）。本 Mod 是独立实现，代码、模型、设置和美术都是自己的。
 
 ## English
+
+2.16.2: a balance round made ahead of the game's next patch no longer counts as a new season (its version was the placeholder `{NEXT_PATCH}`, so with `balance_season` on every round made ahead was a season patch, and one went out mid-season); a plain round and a season patch are both made ahead, and the one for the patch's version is written. The plain-named 4+6 pack counts on game 0.8.0 once its startup log for this game says READY (the 0.8.0 port lives under those names; there was no item balance before). International matches' team names carry the region ("Invictus Gaming 中国"): the ban/pick screen now tells the player's side from a name followed by anything after a space (the panel, the swap phase and the review had blue and red the wrong way round). `coach_tactics` (off by default): after an auto BP by the coach override, your team also plays the strategy the model rates best, as the AI teams do with `ai_tactics`.
 
 2.16.1: the season patch (`balance_season`) is off by default; settings that say `balance_season=on` keep it.
 
