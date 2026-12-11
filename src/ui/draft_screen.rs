@@ -50,7 +50,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use super::names::{name_ref, NameBook};
-use super::{color, team_key, Ui};
+use super::{color, same_team, team_key, Ui};
 use crate::advisor::{self, PickValue};
 use crate::diag;
 use crate::glm::sigmoid;
@@ -460,13 +460,32 @@ pub fn read_grid(ui: &impl Ui, known: &dyn Fn(&str) -> bool, names: &NameBook) -
         .collect()
 }
 
-/// 0 = the player is blue, 1 = red (from the team names at the bottom of the screen).
+/// 0 = the player is blue, 1 = red (from the team names at the bottom of the screen; an international match's
+/// carry the region after the team's name, 「Invictus Gaming 中国」: 2.16.2 - before, the side was not told there).
 pub fn player_side(ui: &impl Ui, team_name: &str) -> Option<usize> {
     let team = team_key(team_name);
     if team.is_empty() {
         return None;
     }
-    [BLUE_NAME, RED_NAME].iter().position(|p| ui.text(p).is_some_and(|t| team_key(&t) == team))
+    let shown = [BLUE_NAME, RED_NAME].map(|p| ui.text(p).map(|t| team_key(&t)).unwrap_or_default());
+    if let Some(at) = shown.iter().position(|t| *t == team) {
+        return Some(at);
+    }
+    let named: Vec<usize> = (0..2).filter(|i| same_team(&shown[*i], &team)).collect();
+    match named.as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    }
+}
+
+/// 屏幕底部的队名换成按队名键（[`team_key`]）的表里那个键。国际赛的队名后面跟着赛区（2.16.2）：表里没有一模一样的，
+/// 就用队名后面隔着空格接着字的那个（有几个挑最长的）
+fn screen_team<V>(text: &str, known: &HashMap<String, V>) -> String {
+    let key = team_key(text);
+    if known.contains_key(&key) {
+        return key;
+    }
+    known.keys().filter(|k| same_team(&key, k)).max_by_key(|k| k.len()).cloned().unwrap_or(key)
 }
 
 fn points(v: f32) -> f32 {
@@ -785,7 +804,7 @@ impl DraftScreen {
         }
         self.next_read = frame + READ_EVERY;
         let side = player_side(ui, view.team_name);
-        self.enemy_team = ui.text([BLUE_NAME, RED_NAME][1 - side.unwrap_or(0)]).map(|t| team_key(&t)).filter(|t| !t.is_empty());
+        self.enemy_team = ui.text([BLUE_NAME, RED_NAME][1 - side.unwrap_or(0)]).map(|t| screen_team(&t, view.rosters)).filter(|t| !t.is_empty());
 
         // too little to go on: say so, nothing else
         let ready = snapshot.filter(|s| s.meta.matches + s.meta.solo_matches >= MIN_MATCHES);
@@ -885,7 +904,7 @@ impl DraftScreen {
         self.drawn = Some(key);
         // the players on each side, by the team names at the bottom of the screen
         let roster_of = |path: &str| -> Vec<(u32, Option<Role>)> {
-            ui.text(path).and_then(|t| view.rosters.get(&team_key(&t)).cloned()).unwrap_or_default()
+            ui.text(path).and_then(|t| view.rosters.get(&screen_team(&t, view.rosters)).cloned()).unwrap_or_default()
         };
         let rosters = [roster_of(BLUE_NAME), roster_of(RED_NAME)];
         let turn = Turn { side, side_known, swapping: swap_phase && side_known, banning, acting };
@@ -1739,6 +1758,18 @@ mod tests {
         assert!(card("g").locked && !card("g").open() && card("d").open());
         assert!(card("c").held && card("c").open() && !card("d").held);
         assert_eq!(player_side(&ui, "mods fc"), Some(0), "the rank after the name is ignored");
+        // 国际赛：队名后面跟着赛区（2.16.2）
+        ui.add(RED_NAME, "label").text = Some("Mods FC 中国".into());
+        ui.add(BLUE_NAME, "label").text = Some("Rivals 韩国".into());
+        assert_eq!(player_side(&ui, "Mods FC"), Some(1));
+        let known: HashMap<String, u8> = [("rivals".to_string(), 1), ("mods fc".to_string(), 2), ("mods".to_string(), 3)].into();
+        assert_eq!(screen_team("Rivals 韩国", &known), "rivals");
+        assert_eq!(screen_team("Mods FC 中国", &known), "mods fc", "the longest name that fits");
+        assert_eq!(screen_team("Others #4", &known), "others");
+        ui.add(BLUE_NAME, "label").text = Some("Mods 韩国".into());
+        assert_eq!(player_side(&ui, "Mods"), None, "both names start with it: not told");
+        ui.add(BLUE_NAME, "label").text = Some("Mods FC #1".into());
+        ui.add(RED_NAME, "label").text = Some("Rivals\r #10".into());
         assert_eq!(screen.enemy_team.as_deref(), Some("rivals"));
 
         let text = |p: &str| ui.text(p).unwrap_or_default();

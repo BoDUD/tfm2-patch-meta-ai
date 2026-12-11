@@ -1,5 +1,5 @@
 ﻿======================================================================
- 电竞大脑 Patch Meta AI 2.16.1 —— BP 教练、AI 战队、梯队、版本平衡补丁（英雄 + 4+6 装备 + 塔和龙）
+ 电竞大脑 Patch Meta AI 2.16.2 —— BP 教练、AI 战队、梯队、版本平衡补丁（英雄 + 4+6 装备 + 塔和龙）
  团战经理 2 / Teamfight Manager 2（游戏 0.6 及以上，Windows）
 ======================================================================
 
@@ -12,6 +12,12 @@
 英雄联盟英雄（league Mod 的英雄）另有内置的英雄联盟经验：官方位置、阵容属性
 （前排/开团/保护/消耗/突进/后期/控制）、职业赛场梯队、知名的配合和克制，
 存档比赛少的时候也能给出靠谱的建议，比赛多了由你存档的数据修正。
+
+2.16.2：修了几处会让你吃亏或白忙的地方。
+· 赛季大补丁不再在赛季中间误发：以前提前备好的补丁被当成了新赛季，开着 balance_season 时可能在赛季中间出一次。
+· 4+6 装备平衡回来了：原名的 4+6 文件夹里装的是能在游戏 0.8.0 跑的版本时（它这次启动的日志写了 READY），照常出。
+· 国际赛认得出你在哪边了（队名后面带赛区，以前认不出，你在红方时面板建议和换位都弄反了）。
+· 新设置 coach_tactics（默认关）：教练托管替你 BP 的比赛，开局时你的队伍也按模型选战术，跟 AI 队伍一样。
 
 2.16.1：赛季大补丁默认关，想要的在设置里写 balance_season=on。
 
@@ -256,10 +262,12 @@ AI 智能BP 都按补全后的阵容禁人。diag.log 里托管每次禁人写�
   ai_style=1         AI 战队的风格（2.14.0）：开着 ai_bp 时 AI 选人往自己的风格上靠，每一手最多为此
                      让出这么多胜率点（0 = 不照风格选，最大 5）
   ai_tactics=off     on = 由模型 BP 的 AI 队伍（AI BP）在比赛开始时也按模型选战术（战术界面上
-                     ★ 的那些；比原来的好 ai_tactics_margin 以上才换）。你自己的战术不动，自动 BP
-                     也一样。「收官」不改，由各队教练自己选（2.7.14 起：模型几乎都选激进，比赛被缩短）
+                     ★ 的那些；比原来的好 ai_tactics_margin 以上才换）。你自己的战术不动（托管时
+                     见 coach_tactics）。「收官」不改，由各队教练自己选（2.7.14 起：模型几乎都选激进，比赛被缩短）
   ai_tactics_margin=0  模型的战术要比 AI 队伍原来的好多少才换：0 = 只要更好就换（2.13.2 起），
                      0.1 = 明显更好才换（以前），0～1
+  coach_tactics=off  on = 教练托管替你 BP 的比赛（coach=on、自动 BP），开局时你的队伍也按模型选战术
+                     （跟 ai_tactics 给 AI 队伍的一样；「收官」还是你的教练选）；off = 用战术界面上的（2.16.2）
   balance=off        on = 由本 Mod 出版本平衡补丁，代替游戏自带的：游戏每出一个版本（打开时先出
                      一次热修复），模型认为胜率离 48%–52% 最远的英雄（场次够的，最多
                      balance_count 个）每偏 1 个点调 balance_per_point（默认 2.5%）的强度（单版最多
@@ -555,6 +563,11 @@ breakdown above the info panel. Coach delegation bans and picks exactly what the
 advises (coach=on; off by default since 2.15.3), Hell Draft AI or not; with Hell Draft AI the enemy's likely picks,
 bans and the lookahead follow how it drafts. Champions start from their stats
 (stats=auto) and win chances are calibrated on held-out matches.
+
+2.16.2: no season patch mid-season any more (a balance round made ahead of the game's patch counted as a new
+season); the 4+6 item balance works again with the 0.8.0 port under the pack's own names; international matches
+tell your side (their team names carry the region); coach_tactics (off by default): after the coach's auto BP your
+team also plays the model's strategy, as the AI teams do with ai_tactics.
 
 2.16.1: the season patch is off by default (balance_season=on to turn it on).
 

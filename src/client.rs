@@ -2156,7 +2156,10 @@ fn prepare_next(
         return;
     }
     st.balance.prepared_from = Some(from);
-    let round = crate::balance::make(&snapshot.meta, rules, &crate::balance::Due::Patch(crate::server::NEXT_PATCH.into()), Some(day), skip, categories);
+    let due = crate::balance::Due::Patch(crate::server::NEXT_PATCH.into());
+    let round = crate::balance::make(&snapshot.meta, rules, &due, Some(day), skip, categories);
+    // 赛季大补丁那一版也备上（2.16.2）：下一个版本换不换赛季，要等它的版本号出来才知道
+    let season = rules.season.then(|| crate::balance::make_season(&snapshot.meta, rules, &due, Some(day), skip, categories));
     // the patch it is for: the first newer than every patch known (the book's, the news', the matches')
     let mut after = crate::balance::latest().map(|r| r.version).unwrap_or_default();
     if let Some(p) = patch.filter(|p| compare_versions(p, &after) == std::cmp::Ordering::Greater) {
@@ -2164,7 +2167,12 @@ fn prepare_next(
     }
     let Some(book) = crate::balance::book() else { return };
     let request = balance_request(st, team, &round);
-    let payload = crate::server::Prepared { book, after, round, request }.encode();
+    let season = season.map(|r| {
+        let req = balance_request(st, team, &r);
+        Box::new((r, req))
+    });
+    let season_from = crate::balance::season_base().unwrap_or_default();
+    let payload = crate::server::Prepared { book, after, round, request, season, season_from }.encode();
     if st.balance.prepared.as_deref() != Some(payload.as_str()) && game.send_command(crate::server::PREPARE_BALANCE, payload.as_bytes()) {
         st.balance.prepared = Some(payload);
     }

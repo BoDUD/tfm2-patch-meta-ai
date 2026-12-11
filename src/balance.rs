@@ -1856,13 +1856,23 @@ pub fn due_now(patch: Option<&str>, today: Option<(i32, u32, u32)>) -> Option<Du
 
 /// The round `due` asks for on this save ([`make_round`]); not in the book until [`publish`]ed.
 pub fn make(meta: &Meta, rules: Rules, due: &Due, today: Option<(i32, u32, u32)>, skip: &Skip, categories: &HashMap<String, u8>) -> Round {
+    // 赛季大补丁（2.16.0）：新赛季第一个正式版本，调整的英雄和幅度都放大，再按职业定这个赛季的方向
+    let season = rules.season && season_patch(&store().rounds, due);
+    make_as(meta, rules, due, today, skip, categories, season)
+}
+
+/// 赛季大补丁那一版（2.16.2）：提前备补丁的时候还不知道游戏下一个版本换不换赛季，两版都备上，版本号出来再挑
+/// （[`crate::server::Prepared`]）
+pub fn make_season(meta: &Meta, rules: Rules, due: &Due, today: Option<(i32, u32, u32)>, skip: &Skip, categories: &HashMap<String, u8>) -> Round {
+    make_as(meta, rules, due, today, skip, categories, true)
+}
+
+fn make_as(meta: &Meta, rules: Rules, due: &Due, today: Option<(i32, u32, u32)>, skip: &Skip, categories: &HashMap<String, u8>, season: bool) -> Round {
     let items = if rules.items { crate::items::inputs() } else { None };
     if rules.items && items.is_none() {
         diag::log_once("items-no-inputs", "[items] item_balance is on but the 4+6 builds or catalog are not read (yet): this round changes no item");
     }
     let st = store();
-    // 赛季大补丁（2.16.0）：新赛季第一个正式版本，调整的英雄和幅度都放大，再按职业定这个赛季的方向
-    let season = rules.season && season_patch(&st.rounds, due);
     let rules = if season { season_rules(rules) } else { rules };
     let mut round = make_round_with(meta, &st.rounds, rules, due, today, items.as_ref(), skip);
     round.id = round.id.max(st.done + 1);
@@ -1898,11 +1908,28 @@ pub fn season_of(version: &str) -> &str {
     version.split('.').next().unwrap_or(version)
 }
 
+/// 从 `prev` 到 `next` 是不是换了赛季：两边的赛季都得是年份那样的数字。提前备好的那一轮还不知道版本号（占位的
+/// `{NEXT_PATCH}`），不算换赛季（2.16.2：以前占位的版本号被当成了新赛季，2026.1.2 在赛季中间出了一次赛季大补丁）
+pub fn new_season(prev: &str, next: &str) -> bool {
+    let year = |v: &str| season_of(v).trim().parse::<u32>().ok();
+    matches!((year(prev), year(next)), (Some(a), Some(b)) if a != b)
+}
+
 /// 这一轮是不是赛季大补丁（2.16.0，用户：「可以学LOl官方加入赛季大补丁吧」）：游戏的正式版本，它的赛季（版本号的年份）和上一个
 /// 正式版本的不一样。开档第一轮、热修复不算
 pub fn season_patch(rounds: &[Round], due: &Due) -> bool {
     let Due::Patch(version) = due else { return false };
-    rounds.iter().rev().find(|r| r.merged && !r.reset).is_some_and(|prev| season_of(&prev.version) != season_of(version))
+    season_base_of(rounds).is_some_and(|prev| new_season(prev, version))
+}
+
+/// 判断换没换赛季拿来比的版本：账本里最后一个正式版本（热修复、只撤强度的那种不算）
+fn season_base_of(rounds: &[Round]) -> Option<&str> {
+    rounds.iter().rev().find(|r| r.merged && !r.reset).map(|r| r.version.as_str())
+}
+
+/// 这个存档的 [`season_base_of`]：提前备补丁时一起交给服务端，版本号出来以后它拿这个挑用哪一版
+pub fn season_base() -> Option<String> {
+    season_base_of(&store().rounds).map(str::to_string)
 }
 
 /// 赛季大补丁的规则：调整的英雄（最多 60 个）、冷门加强、装备都翻倍，单次幅度上限 1.5 倍
@@ -3239,6 +3266,10 @@ mod tests {
         assert!(!season_patch(&book, &Due::Late("2027.0.0".into())), "not a hotfix");
         assert!(!season_patch(&[], &Due::Patch("2027.0.0".into())), "not a save's first round");
         assert_eq!(season_of("2027.4.1b"), "2027");
+        // 2.16.2：提前备的那一轮还不知道版本号，不算换赛季（以前在赛季中间出过一次赛季大补丁）
+        assert!(!season_patch(&book, &Due::Patch(crate::server::NEXT_PATCH.into())), "a round made ahead");
+        assert!(new_season("2026.3.0", "2027.0.0") && !new_season("2026.3.0", "2026.4.0"));
+        assert!(!new_season("2026.3.0", crate::server::NEXT_PATCH) && !new_season("", "2027.0.0"));
         let wider = season_rules(RULES);
         assert_eq!((wider.count, wider.max_step), (20, 15));
     }

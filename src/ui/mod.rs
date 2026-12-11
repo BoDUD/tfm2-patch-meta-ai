@@ -357,6 +357,12 @@ pub fn team_key(name: &str) -> String {
     key.to_lowercase()
 }
 
+/// 屏幕上的队名（[`team_key`] 过的）是不是这支队（也是 [`team_key`] 过的）。国际赛的队名后面跟着赛区
+/// （「Invictus Gaming 中国」，2.16.2）：队名后面隔着空格还有字也算
+pub fn same_team(screen: &str, team: &str) -> bool {
+    !team.is_empty() && (screen == team || screen.strip_prefix(team).is_some_and(|rest| rest.starts_with(char::is_whitespace)))
+}
+
 /// Text for a `.ui` string literal.
 pub fn quote(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 2);
@@ -572,6 +578,10 @@ pub(crate) mod tests {
         assert_eq!(team_key("Jin Air Green Wings\r #10"), "jin air green wings");
         assert_eq!(team_key(" T1 "), "t1");
         assert_eq!(team_key("Team #Blue"), "team #blue");
+        // 国际赛：队名后面跟着赛区（2.16.2）
+        assert!(same_team(&team_key("Invictus Gaming 中国"), "invictus gaming"));
+        assert!(same_team(&team_key("Fukuoka SoftBank  日本"), "fukuoka softbank"));
+        assert!(same_team("t1", "t1") && !same_team("t1 academy", "t") && !same_team("rivals", ""));
     }
 
     #[test]

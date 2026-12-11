@@ -421,6 +421,13 @@ pub struct Prepared {
     pub after: String,
     pub round: crate::balance::Round,
     pub request: BalanceRequest,
+    /// 赛季大补丁那一版和它的请求（2.16.2，`balance_season` 开着才有）：游戏的下一个版本号出来以前不知道它换不换赛季，
+    /// 两版都备上；换了赛季写这一版，没换写上面那版
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub season: Option<Box<(crate::balance::Round, BalanceRequest)>>,
+    /// 拿来判断换没换赛季的版本（账本里最后一个正式版本，[`crate::balance::season_base`]）
+    #[serde(default)]
+    pub season_from: String,
 }
 
 impl Prepared {
@@ -432,10 +439,14 @@ impl Prepared {
         serde_json::from_slice(payload).map_err(|e| format!("not a prepared round ({e})"))
     }
 
-    /// The round and its request for the game's patch `version`.
+    /// The round and its request for the game's patch `version`: the season patch's when `version` opens a new
+    /// season and one was made (2.16.2).
     pub fn named(&self, version: &str) -> Result<(crate::balance::Round, BalanceRequest), String> {
         let named = Prepared::parse(self.encode().replace(NEXT_PATCH, version).as_bytes())?;
-        Ok((named.round, named.request))
+        match named.season {
+            Some(season) if crate::balance::new_season(&self.season_from, version) => Ok(*season),
+            _ => Ok((named.round, named.request)),
+        }
     }
 }
 
@@ -471,8 +482,11 @@ pub fn arm(prepared: Option<Prepared>, reply: StableEventTarget) {
     let same_team = old.as_ref().is_some_and(|w| w.prepared.request.team == prepared.request.team);
     if old.as_ref().is_none_or(|w| w.prepared.round.id != prepared.round.id || w.prepared.after != prepared.after) {
         let list: Vec<String> = prepared.round.changes.iter().map(|c| format!("{} {:+}", c.champion, c.step)).collect();
+        let season = prepared.season.as_ref().map_or(String::new(), |s| {
+            format!("; the season patch instead ({} changes) if that patch opens a new season after {}", s.0.changes.len(), prepared.season_from)
+        });
         diag::log(&format!(
-            "[balance] round {} prepared for the game's first patch after {}: {}; written in the tick its notes appear",
+            "[balance] round {} prepared for the game's first patch after {}: {}{season}; written in the tick its notes appear",
             prepared.round.id,
             prepared.after,
             if list.is_empty() { "no changes".to_string() } else { list.join(", ") }
@@ -557,12 +571,13 @@ fn write_prepared(host: &mut impl BalanceHost, prepared: &Prepared, version: &st
         Ok(named) => named,
         Err(why) => return (false, format!("the prepared round for {version} unusable: {why}")),
     };
-    let id = round.id;
+    let (id, season) = (round.id, round.season);
     if let Err(why) = crate::balance::publish_prepared(round, &prepared.book) {
         return (false, format!("the prepared round {id} not written into {version}: {why}"));
     }
     let (ok, said) = balance(host, &req);
-    (ok, format!("round {id} written in the tick the game's patch notes {version} appeared: {said}"))
+    let what = if season { " (the season patch)" } else { "" };
+    (ok, format!("round {id}{what} written in the tick the game's patch notes {version} appeared: {said}"))
 }
 
 /// The auto-patcher's settings with no champion change: every `*_count` zero. A document of zeros reads as unset (the
@@ -1490,6 +1505,28 @@ mod tests {
     }
 
     #[test]
+    fn the_prepared_season_patch_is_taken_only_for_a_new_season() {
+        // 2.16.2：提前备的时候不知道游戏下一个版本换不换赛季，两版都备上，版本号出来再挑
+        use crate::balance::Round;
+        let round = |season: bool| Round { id: 2, version: NEXT_PATCH.into(), label: NEXT_PATCH.into(), merged: true, season, ..Round::default() };
+        let p = Prepared {
+            book: "b".into(),
+            after: "2026.3.0".into(),
+            round: round(false),
+            request: breq(true, 2),
+            season: Some(Box::new((round(true), breq(true, 2)))),
+            season_from: "2026.3.0".into(),
+        };
+        assert_eq!(Prepared::parse(p.encode().as_bytes()).unwrap(), p, "through the command");
+        let (same, _) = p.named("2026.4.0").unwrap();
+        assert!(!same.season && same.version == "2026.4.0", "the same season: the plain round");
+        let (new, _) = p.named("2027.0.0").unwrap();
+        assert!(new.season && new.version == "2027.0.0" && new.label == "2027.0.0", "a new season: the season patch");
+        let plain = Prepared { season: None, ..p.clone() };
+        assert!(!plain.named("2027.0.0").unwrap().0.season, "none made (balance_season off): the plain round");
+    }
+
+    #[test]
     fn a_prepared_round_is_written_in_the_tick_the_games_notes_appear() {
         use crate::balance::{Change, Round};
         let _serial = crate::tests::serial();
@@ -1518,7 +1555,7 @@ mod tests {
                 power: [("tft_maddie".to_string(), -20)].into_iter().collect(),
                 ..Round::default()
             };
-            Prepared { book: crate::balance::book().unwrap(), after: after.into(), round, request }
+            Prepared { book: crate::balance::book().unwrap(), after: after.into(), round, request, season: None, season_from: String::new() }
         };
         let p = prepared(2, "2027.4.1");
         assert_eq!(Prepared::parse(p.encode().as_bytes()).unwrap(), p, "through the command");
